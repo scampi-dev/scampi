@@ -50,3 +50,39 @@ func (e *ConfigReadError) Diagnostic() event.Event {
 		},
 	}
 }
+
+// DuplicateTargetError reports two target declarations sharing a name.
+//
+// Targets are keyed by name, so this is not a cosmetic clash: the second
+// declaration wins the map while the deploy's target list keeps both
+// references. The first host is then never touched and the second has the
+// whole step list applied to it twice, concurrently.
+type DuplicateTargetError struct {
+	Name      string
+	Kind      string
+	FirstKind string
+	FirstAt   string
+	Span      spec.Span
+}
+
+func (e *DuplicateTargetError) Error() string {
+	return "duplicate target name: " + e.Name
+}
+
+func (e *DuplicateTargetError) Diagnostic() event.Event {
+	return event.Error{
+		Impact: event.ImpactAbort,
+		Template: event.Template{
+			ID:   CodeDuplicateTarget,
+			Text: `two targets are both named "{{.Name}}"`,
+			Hint: `rename one of them, for example "{{.Name}}-2"`,
+			Help: "first declared as {{.FirstKind}} at {{.FirstAt}}, " +
+				"redeclared here as {{.Kind}}.\n" +
+				"Targets are keyed by name, so only the second survives: " +
+				"the first host would never be configured, and the second " +
+				"would have every step applied to it twice at once.",
+			Data: e,
+			Span: &e.Span,
+		},
+	}
+}

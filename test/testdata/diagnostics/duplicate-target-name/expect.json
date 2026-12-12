@@ -1,0 +1,16 @@
+{
+  "abort": true,
+  "diagnostics": [
+    {
+      "id": "linker.DuplicateTarget",
+      "severity": "Error",
+      "kind": "DiagnosticRaised",
+      "span": {
+        "start_line": 16,
+        "start_col": 9,
+        "end_line": 20,
+        "end_col": 2
+      }
+    }
+  ]
+}

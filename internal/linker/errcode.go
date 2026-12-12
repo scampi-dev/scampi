@@ -13,4 +13,5 @@ const (
 	CodeSecretKeyLookupFailed errs.Code = "linker.SecretKeyLookupFailed"
 	CodeBrokenSibling         errs.Code = "linker.BrokenSibling"
 	CodeConfigRead            errs.Code = "linker.ConfigRead"
+	CodeDuplicateTarget       errs.Code = "linker.DuplicateTarget"
 )

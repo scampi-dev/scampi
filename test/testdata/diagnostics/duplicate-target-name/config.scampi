@@ -1,0 +1,24 @@
+module main
+
+import "std"
+import "std/posix"
+import "std/ssh"
+
+// Two distinct hosts, one name. The copy-paste that changed host and
+// forgot name: "a" would never be configured and "b" would have the
+// whole step list applied to it twice, concurrently.
+let a = ssh.target {
+  name = "web"
+  host = "10.0.0.1"
+  user = "root"
+}
+
+let b = ssh.target {
+  name = "web"
+  host = "10.0.0.2"
+  user = "root"
+}
+
+std.deploy(name = "app", targets = [a, b]) {
+  posix.dir { path = "/srv/app" }
+}

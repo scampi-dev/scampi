@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"scampi.dev/scampi/internal/controller"
@@ -99,9 +100,34 @@ func linkStructVal(sv *eval.StructVal, r *eval.Result, reg Registry, cfg *spec.D
 		if n, ok := sv.Fields["name"].(*eval.StringVal); ok {
 			targetName = n.V
 		}
+		if first, dup := cfg.Targets[targetName]; dup {
+			return &DuplicateTargetError{
+				Name:      targetName,
+				Kind:      ti.Type.Kind(),
+				FirstKind: first.Type.Kind(),
+				FirstAt:   spanLocation(first.Span),
+				Span:      ti.Span,
+			}
+		}
 		cfg.Targets[targetName] = ti
 	}
 	return nil
+}
+
+// spanLocation renders a span as file:line for use inside another
+// diagnostic's prose, where only the primary span gets a snippet.
+//
+// Degrades rather than lying: call-form constructors such as
+// test.target_in_memory(...) carry no span yet, and "file:0" reads as a
+// real location that does not exist.
+func spanLocation(s spec.Span) string {
+	switch {
+	case s.Filename == "":
+		return "an earlier declaration"
+	case s.StartLine == 0:
+		return s.Filename
+	}
+	return s.Filename + ":" + strconv.Itoa(s.StartLine)
 }
 
 // bindingName returns the let-binding name for a value, or "" if it's

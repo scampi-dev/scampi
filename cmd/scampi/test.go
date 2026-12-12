@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,10 +63,21 @@ func testCmd() *cli.Command {
 			for _, f := range files {
 				passed, failed, err := runLangTestFile(dctx, f, ctl)
 				if err != nil {
-					emitTestDiag(dctx, &testkit.TestError{
-						Detail: err.Error(),
-						Hint:   "fix the test file",
-					})
+					// A typed diagnostic already says what is wrong, where,
+					// and how to fix it. Flattening it into "fix the test
+					// file" throws all of that away.
+					raisable, isRaisable := errors.AsType[diagnostic.Raisable](err)
+					switch {
+					case errors.Is(err, diagnostic.ErrAlreadyRaised):
+						// Reported at the production site already.
+					case isRaisable:
+						dctx.Raise(raisable)
+					default:
+						emitTestDiag(dctx, &testkit.TestError{
+							Detail: err.Error(),
+							Hint:   "fix the test file",
+						})
+					}
 					totalFailed++
 					continue
 				}
