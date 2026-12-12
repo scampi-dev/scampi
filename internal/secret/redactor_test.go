@@ -72,6 +72,47 @@ func Test_Redactor_TreatsNilReceiverAsNoop(t *testing.T) {
 	r.Add("ignored") // must not panic
 }
 
+// Output is redacted per rendered line, so a secret stored with a trailing
+// newline - what `echo v | scampi secrets set` produces - never appears in a
+// line as the exact stored bytes. Whole-string matching missed it entirely
+// and printed the secret in clear.
+func Test_Redactor_RedactsTrailingNewlineSecrets(t *testing.T) {
+	r := NewRedactor()
+	r.Add("hunter2secret\n")
+
+	got := r.Redact("sh: check-hunter2secret: command not found")
+	if contains(got, "hunter2secret") {
+		t.Errorf("secret survived redaction: %q", got)
+	}
+	if !contains(got, DefaultMask) {
+		t.Errorf("expected the mask in output, got %q", got)
+	}
+}
+
+func Test_Redactor_RedactsMultilineSecrets(t *testing.T) {
+	r := NewRedactor()
+	r.Add("-----BEGIN KEY-----\nabcd1234\n-----END KEY-----\n")
+
+	// The renderer hands over one line at a time.
+	got := r.Redact("key material: abcd1234")
+	if contains(got, "abcd1234") {
+		t.Errorf("secret line survived redaction: %q", got)
+	}
+}
+
+// Splitting into lines must not lower the length threshold: a long secret
+// containing a short line would otherwise register that line and shred
+// legitimate output.
+func Test_Redactor_IgnoresShortLinesOfLongSecrets(t *testing.T) {
+	r := NewRedactor()
+	r.Add("abc\nlongenoughsecret")
+
+	got := r.Redact("abcdef should survive")
+	if !contains(got, "abcdef") {
+		t.Errorf("short line of a multi-line secret shredded output: %q", got)
+	}
+}
+
 func Test_Redactor_DedupsRepeatedAdds(t *testing.T) {
 	r := NewRedactor()
 	r.Add("password1234")

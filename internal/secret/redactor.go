@@ -73,14 +73,31 @@ func NewRedactor() *Redactor {
 // Add registers value as a secret to redact in subsequent output.
 // Values shorter than minRedactLen are ignored (false-positive risk).
 // Empty strings are ignored. Duplicates are deduplicated.
+//
+// WARN: every line of the value is registered too, not just the whole
+// string. Output is redacted per rendered line, so a secret carrying a
+// trailing newline - the shape `echo v | scampi secrets set` stores - never
+// appears in any single line as the exact stored bytes, and whole-string
+// matching silently misses it.
 func (r *Redactor) Add(value string) {
-	if r == nil || len(value) < minRedactLen {
+	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.secrets == nil {
 		r.secrets = make(map[string]struct{})
+	}
+	r.addLocked(value)
+	for line := range strings.SplitSeq(value, "\n") {
+		r.addLocked(strings.TrimSuffix(line, "\r"))
+	}
+}
+
+// addLocked records one candidate. Caller holds r.mu.
+func (r *Redactor) addLocked(value string) {
+	if len(value) < minRedactLen {
+		return
 	}
 	r.secrets[value] = struct{}{}
 }

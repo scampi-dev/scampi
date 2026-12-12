@@ -95,6 +95,28 @@ func resolveSecretsFileOrDefault(cmd *cli.Command) string {
 	return "secrets.age.json"
 }
 
+// plaintextStoreName is the from_file backend's store. It holds values
+// verbatim, so the age-encrypting write commands must never target it.
+const plaintextStoreName = "secrets.file.json"
+
+// refuseWriteToPlaintextStore stops the age-encrypting commands from
+// writing into the from_file store.
+//
+// Discovery returns secrets.file.json when it is the only store present, and
+// set/recrypt always encrypt, so without this a from_file user ends up with
+// an AGE[...] blob as the stored *value* and the next apply configures the
+// real system with that literal string.
+func refuseWriteToPlaintextStore(filePath string) error {
+	if filepath.Base(filePath) != plaintextStoreName {
+		return nil
+	}
+	return cliErrorHint(
+		filePath+" is a plaintext store, refusing to write encrypted values into it",
+		"use --file secrets.age.json for age-encrypted secrets, "+
+			"or edit "+plaintextStoreName+" directly for plaintext ones",
+	)
+}
+
 // resolveIdentities returns the age identities, checking the --identity
 // flag on the parent secrets command first, then falling back to the
 // standard resolution (env vars, default path).
@@ -122,12 +144,50 @@ func readStore(filePath string) (map[string]string, error) {
 	return store, nil
 }
 
+// writeStore replaces the secrets file atomically.
+//
+// WARN: temp file plus rename, not os.WriteFile. recrypt rewrites every key
+// through here, so a truncating write that is interrupted by a crash or a
+// full disk leaves unparseable JSON with no copy of the old ciphertexts
+// anywhere - every secret gone.
 func writeStore(filePath string, store map[string]string) error {
 	out, err := json.MarshalIndent(store, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filePath, append(out, '\n'), 0644)
+	out = append(out, '\n')
+
+	// Same directory, so the rename cannot cross a device boundary.
+	tmp, err := os.CreateTemp(filepath.Dir(filePath), ".scampi-secrets-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+
+	// Rename takes the temp file's mode with it, so an existing store's
+	// permissions have to be carried over or a group-readable store shared
+	// with other recipients would silently become private.
+	mode := os.FileMode(0600)
+	if info, statErr := os.Stat(filePath); statErr == nil {
+		mode = info.Mode().Perm()
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(out); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, filePath)
 }
 
 func sortedKeys(m map[string]string) []string {
@@ -354,6 +414,9 @@ func secretsSetCmd() *cli.Command {
 
 			key := cmd.Args().First()
 			filePath := resolveSecretsFileOrDefault(cmd)
+			if err := refuseWriteToPlaintextStore(filePath); err != nil {
+				return err
+			}
 
 			id, _, err := requireIdentityAsRecipient(cmd)
 			if err != nil {
@@ -375,7 +438,12 @@ func secretsSetCmd() *cli.Command {
 				if err != nil {
 					return cliError("reading stdin: " + err.Error())
 				}
-				plaintext = string(data)
+				// `echo v | scampi secrets set k` is the documented flow
+				// and echo appends a newline nobody means to store. Trim
+				// exactly one so a deliberately multi-line secret, or one
+				// genuinely ending in a blank line, still round-trips.
+				plaintext = strings.TrimSuffix(string(data), "\n")
+				plaintext = strings.TrimSuffix(plaintext, "\r")
 			}
 
 			if plaintext == "" {
@@ -576,6 +644,9 @@ func secretsRecryptCmd() *cli.Command {
 
 			filePath, err := requireSecretsFile(cmd)
 			if err != nil {
+				return err
+			}
+			if err := refuseWriteToPlaintextStore(filePath); err != nil {
 				return err
 			}
 
