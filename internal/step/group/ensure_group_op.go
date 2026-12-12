@@ -42,6 +42,25 @@ func (op *ensureGroupOp) Check(
 		}}, nil
 	}
 
+	// Existence is not convergence: a group sitting there with the wrong
+	// gid reports satisfied forever, and later chown-by-gid steps act on
+	// the wrong id. gid 0 means the user declared nothing, so there is
+	// nothing to reconcile.
+	if op.gid == 0 {
+		return spec.CheckSatisfied, nil, nil
+	}
+	info, err := gm.GetGroup(ctx, op.name)
+	if err != nil {
+		return spec.CheckUnsatisfied, nil, err
+	}
+	if info.GID != op.gid {
+		return spec.CheckUnsatisfied, []spec.DriftDetail{{
+			Field:   "gid",
+			Current: strconv.Itoa(info.GID),
+			Desired: strconv.Itoa(op.gid),
+		}}, nil
+	}
+
 	return spec.CheckSatisfied, nil, nil
 }
 
@@ -57,14 +76,31 @@ func (op *ensureGroupOp) Execute(
 		return spec.Result{}, err
 	}
 
-	if exists {
-		return spec.Result{Changed: false}, nil
-	}
-
 	info := target.GroupInfo{
 		Name:   op.name,
 		GID:    op.gid,
 		System: op.system,
+	}
+
+	if exists {
+		if op.gid == 0 {
+			return spec.Result{Changed: false}, nil
+		}
+		current, err := gm.GetGroup(ctx, op.name)
+		if err != nil {
+			return spec.Result{}, err
+		}
+		if current.GID == op.gid {
+			return spec.Result{Changed: false}, nil
+		}
+		if err := gm.ModifyGroup(ctx, info); err != nil {
+			return spec.Result{}, GroupModifyError{
+				Name: op.name,
+				Err:  err,
+				Span: op.nameSpan,
+			}
+		}
+		return spec.Result{Changed: true}, nil
 	}
 
 	if err := gm.CreateGroup(ctx, info); err != nil {

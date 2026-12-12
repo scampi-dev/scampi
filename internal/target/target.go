@@ -206,6 +206,7 @@ type (
 		GroupExists(ctx context.Context, name string) (bool, error)
 		GetGroup(ctx context.Context, name string) (GroupInfo, error)
 		CreateGroup(ctx context.Context, info GroupInfo) error
+		ModifyGroup(ctx context.Context, info GroupInfo) error
 		DeleteGroup(ctx context.Context, name string) error
 	}
 	RepoConfig struct {

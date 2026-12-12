@@ -661,6 +661,20 @@ func (m *MemTarget) CreateGroup(_ context.Context, info GroupInfo) error {
 	return nil
 }
 
+func (m *MemTarget) ModifyGroup(_ context.Context, info GroupInfo) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	existing, ok := m.Groups[info.Name]
+	if !ok {
+		return errs.WrapErrf(ErrUnknownGroup, "%q", info.Name)
+	}
+	// groupmod only changes the GID; System is creation-time on a real
+	// target, so mirroring that keeps mem honest.
+	existing.GID = info.GID
+	m.Groups[info.Name] = existing
+	return nil
+}
+
 func (m *MemTarget) DeleteGroup(_ context.Context, name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

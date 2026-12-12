@@ -101,12 +101,20 @@ func (op *ensureRuleOp) checkUFW(
 	}}, nil
 }
 
+// checkFirewalld queries the permanent configuration, which is what
+// executeFirewalld writes.
+//
+// WARN: --permanent on the query too. Without it the query reads the runtime
+// set, so a rule somebody added by hand (runtime-only) satisfies Check, the
+// config is never persisted, and the next reload or reboot closes the port
+// again.
 func (op *ensureRuleOp) checkFirewalld(
 	ctx context.Context,
 	cmdr target.Command,
 ) (spec.CheckResult, []spec.DriftDetail, error) {
 	if op.action == ActionAllow {
-		result, err := cmdr.RunPrivileged(ctx, fmt.Sprintf("firewall-cmd --query-port=%s", op.port.String()))
+		cmd := fmt.Sprintf("firewall-cmd --permanent --query-port=%s", op.port.String())
+		result, err := cmdr.RunPrivileged(ctx, cmd)
 		if err != nil {
 			return spec.CheckUnsatisfied, nil, sharedop.DiagnoseTargetError(err)
 		}
@@ -115,7 +123,8 @@ func (op *ensureRuleOp) checkFirewalld(
 		}
 	} else {
 		richRule := op.firewalldRichRule()
-		result, err := cmdr.RunPrivileged(ctx, fmt.Sprintf("firewall-cmd --query-rich-rule='%s'", richRule))
+		cmd := fmt.Sprintf("firewall-cmd --permanent --query-rich-rule='%s'", richRule)
+		result, err := cmdr.RunPrivileged(ctx, cmd)
 		if err != nil {
 			return spec.CheckUnsatisfied, nil, sharedop.DiagnoseTargetError(err)
 		}

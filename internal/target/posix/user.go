@@ -207,6 +207,30 @@ func (b Base) CreateGroup(ctx context.Context, info target.GroupInfo) error {
 	return nil
 }
 
+// ModifyGroup reconciles a group that already exists. Only the GID is
+// changeable; System is a creation-time flag that groupmod cannot alter.
+func (b Base) ModifyGroup(ctx context.Context, info target.GroupInfo) error {
+	if b.NeedsEscalation() {
+		return b.NoEscalation("groupmod", "")
+	}
+
+	cmd := "groupmod -g " + strconv.Itoa(info.GID) + " " + target.ShellQuote(info.Name)
+	if b.Escalate != "" {
+		cmd = b.Escalate + " " + cmd
+	}
+
+	result, err := b.Runner(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	if result.ExitCode != 0 {
+		// bare-error: system command error, wrapped by step before reaching engine
+		return errs.Errorf("groupmod %s failed (exit %d): %s", info.Name, result.ExitCode, result.Stderr)
+	}
+	b.Identity.InvalidateGroup(info.Name)
+	return nil
+}
+
 func (b Base) DeleteGroup(ctx context.Context, name string) error {
 	if b.NeedsEscalation() {
 		return b.NoEscalation("groupdel", "")

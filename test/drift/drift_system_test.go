@@ -3,6 +3,7 @@
 package drift
 
 import (
+	"strings"
 	"testing"
 
 	"scampi.dev/scampi/internal/controller"
@@ -158,6 +159,44 @@ func Test_Drift_ReportsGroupPresentWhenWantAbsent(t *testing.T) {
 	assertDrift(t, details, "state", "present", "absent")
 }
 
+// A group that exists with the wrong gid used to report satisfied forever,
+// leaving later chown-by-gid steps acting on the wrong id.
+func Test_Drift_ReportsWrongGroupGID(t *testing.T) {
+	ctl := controller.NewMem()
+	tgt := target.NewMemTarget()
+	tgt.Groups["app"] = target.GroupInfo{Name: "app", GID: 1005}
+
+	ops := planOps(t, group.Group{}, &group.GroupConfig{
+		Name: "app", State: "present", GID: 3000,
+	}, map[string]spec.FieldSpan{
+		"name":  {},
+		"state": {},
+		"gid":   {},
+	})
+
+	details := collectDrift(t, ops, ctl, tgt)
+	assertDrift(t, details, "gid", "1005", "3000")
+}
+
+// An undeclared gid means the user asked for nothing, so whatever the group
+// already has must not be reported as drift.
+func Test_Drift_IgnoresGroupGIDWhenUndeclared(t *testing.T) {
+	ctl := controller.NewMem()
+	tgt := target.NewMemTarget()
+	tgt.Groups["app"] = target.GroupInfo{Name: "app", GID: 1005}
+
+	ops := planOps(t, group.Group{}, &group.GroupConfig{
+		Name: "app", State: "present",
+	}, map[string]spec.FieldSpan{
+		"name":  {},
+		"state": {},
+	})
+
+	if details := collectDrift(t, ops, ctl, tgt); len(details) != 0 {
+		t.Errorf("expected no drift, got %+v", details)
+	}
+}
+
 // firewall ensureRuleOp
 // -----------------------------------------------------------------------------
 
@@ -176,6 +215,78 @@ func firewallMemTarget(showAdded string) *target.MemTarget {
 		return target.CommandResult{ExitCode: 127, Stderr: "command not found"}, nil
 	}
 	return tgt
+}
+
+// firewalldMemTarget scripts a firewalld backend, recording every command so
+// a test can assert which configuration set got queried. permanent decides
+// whether the permanent config already carries the rule.
+func firewalldMemTarget(permanent bool) (*target.MemTarget, *[]string) {
+	var seen []string
+	tgt := target.NewMemTarget()
+	tgt.CommandFunc = func(cmd string) (target.CommandResult, error) {
+		seen = append(seen, cmd)
+		switch {
+		case cmd == "firewall-cmd --version":
+			return target.CommandResult{Stdout: "1.3.4"}, nil
+		case strings.Contains(cmd, "--permanent --query-port"):
+			if permanent {
+				return target.CommandResult{ExitCode: 0}, nil
+			}
+			return target.CommandResult{ExitCode: 1}, nil
+		case strings.Contains(cmd, "--query-port"):
+			// Runtime set: the rule an admin added by hand without
+			// --permanent. Present, but gone after the next reload.
+			return target.CommandResult{ExitCode: 0}, nil
+		}
+		return target.CommandResult{ExitCode: 127, Stderr: "command not found"}, nil
+	}
+	return tgt, &seen
+}
+
+// Execute writes the permanent config, so Check has to query the permanent
+// config. Querying the runtime set means a hand-added runtime-only rule
+// satisfies Check, nothing is persisted, and the next reload closes the port.
+func Test_Drift_ReportsFirewalldRuleMissingFromPermanentConfig(t *testing.T) {
+	ctl := controller.NewMem()
+	tgt, seen := firewalldMemTarget(false)
+
+	ops := planOps(t, firewall.Firewall{}, &firewall.FirewallConfig{
+		Port: 8080, Proto: "tcp", Action: "allow",
+	}, map[string]spec.FieldSpan{
+		"port":   {},
+		"proto":  {},
+		"action": {},
+	})
+
+	details := collectDrift(t, ops, ctl, tgt)
+	assertDrift(t, details, "rule", "(absent)", "allow 8080/tcp")
+
+	var queried bool
+	for _, cmd := range *seen {
+		if strings.Contains(cmd, "--permanent --query-port") {
+			queried = true
+		}
+	}
+	if !queried {
+		t.Errorf("Check must query the permanent config, commands were: %v", *seen)
+	}
+}
+
+func Test_Drift_ReportsNoDriftWhenFirewalldRulePermanent(t *testing.T) {
+	ctl := controller.NewMem()
+	tgt, _ := firewalldMemTarget(true)
+
+	ops := planOps(t, firewall.Firewall{}, &firewall.FirewallConfig{
+		Port: 8080, Proto: "tcp", Action: "allow",
+	}, map[string]spec.FieldSpan{
+		"port":   {},
+		"proto":  {},
+		"action": {},
+	})
+
+	if details := collectDrift(t, ops, ctl, tgt); len(details) != 0 {
+		t.Errorf("expected no drift, got %+v", details)
+	}
 }
 
 func Test_Drift_ReportsMissingFirewallRule(t *testing.T) {

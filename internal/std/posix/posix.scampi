@@ -212,7 +212,10 @@ pub decl group(
   @std.nonempty
   name:      string
   state:     GroupState = GroupState.present
+  // reconciled on every run: an existing group with a different gid
+  // is changed to match
   gid:       int?
+  // creation-time only; groupmod cannot change it
   system:    bool?
   desc:      string?
   on_change: list[std.Step] = []
