@@ -256,8 +256,13 @@ func (op *ensureMountOp) removeFstab(
 // mount/umount helpers
 // -----------------------------------------------------------------------------
 
+// isMounted reports whether dest is itself a mountpoint.
+//
+// WARN: --mountpoint, never --target. --target walks the path elements in
+// reverse to find the enclosing filesystem, so it exits 0 for any path on a
+// live system (ultimately matching "/") and every destination looks mounted.
 func (op *ensureMountOp) isMounted(ctx context.Context, cmdr target.Command) bool {
-	result, err := cmdr.RunCommand(ctx, fmt.Sprintf("findmnt --target %s --noheadings", op.dest))
+	result, err := cmdr.RunCommand(ctx, fmt.Sprintf("findmnt --mountpoint %s --noheadings", op.dest))
 	return err == nil && result.ExitCode == 0
 }
 

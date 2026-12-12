@@ -17,8 +17,8 @@ func mountCommandFunc(mounts map[string]bool) func(string) (target.CommandResult
 		switch {
 		case strings.HasPrefix(cmd, "which "):
 			return target.CommandResult{ExitCode: 0}, nil
-		case strings.HasPrefix(cmd, "findmnt --target "):
-			dest := strings.TrimPrefix(cmd, "findmnt --target ")
+		case strings.HasPrefix(cmd, "findmnt --mountpoint "):
+			dest := strings.TrimPrefix(cmd, "findmnt --mountpoint ")
 			dest = strings.TrimSuffix(dest, " --noheadings")
 			if mounts[dest] {
 				return target.CommandResult{ExitCode: 0, Stdout: dest}, nil

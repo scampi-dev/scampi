@@ -3,7 +3,7 @@
     "/etc/fstab": "# static\n"
   },
   "commands": {
-    "findmnt --target /mnt/data --noheadings": {
+    "findmnt --mountpoint /mnt/data --noheadings": {
       "exitCode": 1
     },
     "mount /mnt/data": {

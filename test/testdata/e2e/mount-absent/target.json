@@ -3,7 +3,7 @@
     "/etc/fstab": "# static\n/dev/sdb1 /mnt/data ext4 defaults 0 0\n"
   },
   "commands": {
-    "findmnt --target /mnt/data --noheadings": {
+    "findmnt --mountpoint /mnt/data --noheadings": {
       "exitCode": 1
     }
   }

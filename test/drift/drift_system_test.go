@@ -241,7 +241,7 @@ func mountMemTarget(fstab string, mounted bool) *target.MemTarget {
 	tgt := target.NewMemTarget()
 	tgt.Files["/etc/fstab"] = []byte(fstab)
 	tgt.CommandFunc = func(cmd string) (target.CommandResult, error) {
-		if cmd == "findmnt --target /mnt/data --noheadings" {
+		if cmd == "findmnt --mountpoint /mnt/data --noheadings" {
 			if mounted {
 				return target.CommandResult{Stdout: "/mnt/data /dev/sdb1 ext4 rw\n"}, nil
 			}

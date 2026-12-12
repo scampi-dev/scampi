@@ -1205,8 +1205,8 @@ std.deploy(name = "bench", targets = [host]) {
 			tgt := target.NewMemTarget()
 			tgt.Files["/etc/fstab"] = []byte(fstab.String())
 			tgt.CommandFunc = func(cmd string) (target.CommandResult, error) {
-				// findmnt --target <dest> --noheadings -> exit 0 means mounted.
-				if after, ok := strings.CutPrefix(cmd, "findmnt --target "); ok {
+				// findmnt --mountpoint <dest> --noheadings -> exit 0 means mounted.
+				if after, ok := strings.CutPrefix(cmd, "findmnt --mountpoint "); ok {
 					rest := after
 					rest = strings.TrimSuffix(rest, " --noheadings")
 					if mountedTargets[strings.TrimSpace(rest)] {
