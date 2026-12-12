@@ -178,16 +178,19 @@ func (s *shellSession) run(ctx context.Context, cmd string) (target.CommandResul
 
 	if _, err := io.WriteString(s.stdin, wrapper); err != nil {
 		s.markUnsafe()
-		return target.CommandResult{}, errs.WrapErrf(errSession, "write: %v", err)
+		return target.CommandResult{}, errs.WrapErrf(errSession, "write: %w", err)
 	}
 
 	stdoutBuf, rc, errBytes, err := s.readFramed(sentinel)
 	if err != nil {
 		s.markUnsafe()
+		// %w, not %v: the engine tells cancellation from a genuine command
+		// failure with errors.Is(err, context.Canceled), so flattening the
+		// cause to text turns a Ctrl-C into a BUG panic.
 		if ctx.Err() != nil {
-			return target.CommandResult{}, errs.WrapErrf(errSession, "%v", ctx.Err())
+			return target.CommandResult{}, errs.WrapErrf(errSession, "%w", ctx.Err())
 		}
-		return target.CommandResult{}, errs.WrapErrf(errSession, "read: %v", err)
+		return target.CommandResult{}, errs.WrapErrf(errSession, "read: %w", err)
 	}
 
 	var stderrBuf []byte

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"time"
 
 	"scampi.dev/scampi/internal/capability"
 	"scampi.dev/scampi/internal/diagnostic"
@@ -86,6 +87,50 @@ func (CancelledError) Error() string {
 	return "interrupted"
 }
 
+// TimeoutError is returned when a deadline the engine did not set itself
+// expires, such as a target's own dial timeout. Like CancelledError this is
+// a runtime condition rather than a bug, so it carries its cause for the
+// message instead of panicking.
+type TimeoutError struct {
+	Cause error
+}
+
+func (e TimeoutError) Error() string {
+	if e.Cause == nil {
+		return "timed out"
+	}
+	return "timed out: " + e.Cause.Error()
+}
+
+func (e TimeoutError) Unwrap() error { return e.Cause }
+
+// OpTimeoutError is raised when the engine's own per-op deadline expires.
+// Distinct from TimeoutError: here scampi set the budget, so the message has
+// to say so, or the user goes looking for a timeout in their own config.
+type OpTimeoutError struct {
+	Op      string
+	Phase   string
+	Timeout time.Duration
+}
+
+func (e OpTimeoutError) Error() string {
+	return fmt.Sprintf("op %q exceeded its %s budget during %s", e.Op, e.Timeout, e.Phase)
+}
+
+func (e OpTimeoutError) Diagnostic() event.Event {
+	return event.Error{
+		Impact: event.ImpactAbort,
+		Template: event.Template{
+			ID:   CodeOpTimeout,
+			Text: `op "{{.Op}}" exceeded its {{.Timeout}} budget during {{.Phase}}`,
+			Hint: "the target is slow or unreachable; check connectivity and load",
+			Help: "scampi sets this budget, not your config. " +
+				"A step kind can raise it by implementing spec.OpTimeout.",
+			Data: e,
+		},
+	}
+}
+
 type CapabilityMismatchError struct {
 	StepIndex    int
 	StepKind     string
@@ -125,6 +170,12 @@ func panicIfNotAbortError(err error) error {
 	}
 	if errors.Is(err, context.Canceled) {
 		return CancelledError{}
+	}
+	// A deadline the engine did not set itself: a target's own dial or I/O
+	// timeout. Slow infrastructure is a runtime condition, not a bug in
+	// scampi, so it must not reach the panic below.
+	if errors.Is(err, context.DeadlineExceeded) {
+		return TimeoutError{Cause: err}
 	}
 	// very cold codepath
 	wrap := errs.BUG("Engine failed with non-signal error: %w", err)

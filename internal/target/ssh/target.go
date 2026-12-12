@@ -445,7 +445,7 @@ var errSession = errs.New("ssh session")
 func (t *SSHTarget) RunCommand(ctx context.Context, cmd string) (target.CommandResult, error) {
 	sess, err := t.pool.acquire(ctx)
 	if err != nil {
-		return target.CommandResult{}, errs.WrapErrf(errSession, "%v", err)
+		return target.CommandResult{}, errs.WrapErrf(errSession, "%w", err)
 	}
 	defer t.pool.release(sess)
 

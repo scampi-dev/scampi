@@ -356,6 +356,17 @@ func handleEngineError(name string, err error) error {
 	if _, ok := errors.AsType[engine.CancelledError](err); ok {
 		return cli.Exit("", exitUserError)
 	}
+	// The engine lets StepAbortedError out when a step's diagnostic did not
+	// request a hard abort; the diagnostic has already been rendered, so
+	// exit quietly like AbortError rather than panicking.
+	if _, ok := errors.AsType[engine.StepAbortedError](err); ok {
+		return cli.Exit("", exitUserError)
+	}
+	// A timeout the engine did not set itself carries no diagnostic of its
+	// own, so its message is all the user gets.
+	if to, ok := errors.AsType[engine.TimeoutError](err); ok {
+		return cli.Exit(to.Error(), exitUserError)
+	}
 	panic(errs.BUG("engine.%s returned unexpected error: %w", name, err))
 }
 

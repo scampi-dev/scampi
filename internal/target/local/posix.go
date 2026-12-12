@@ -21,6 +21,26 @@ type POSIXTarget struct {
 	posix.Base
 }
 
+// normalizeError maps os errors onto the target sentinels, so an
+// errors.Is check behaves the same against a local target as against ssh or
+// mem. Without it `target.IsNotExist` is false for a missing file on local,
+// and step code that returns the raw error hands the engine something it
+// cannot classify, which ends in a BUG panic.
+//
+// The os error stays in the chain, so the path and syscall detail survive in
+// the message.
+func normalizeError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, fs.ErrNotExist):
+		return errs.WrapErrf(target.ErrNotExist, "%w", err)
+	case errors.Is(err, fs.ErrPermission):
+		return errs.WrapErrf(target.ErrPermission, "%w", err)
+	}
+	return err
+}
+
 func (t POSIXTarget) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if os.IsPermission(err) {
@@ -31,11 +51,12 @@ func (t POSIXTarget) ReadFile(ctx context.Context, path string) ([]byte, error) 
 			return nil, t.NoEscalation("read", path)
 		}
 	}
-	return data, err
+	return data, normalizeError(err)
 }
 
 func (t POSIXTarget) ReadDir(_ context.Context, path string) ([]fs.DirEntry, error) {
-	return os.ReadDir(path)
+	entries, err := os.ReadDir(path)
+	return entries, normalizeError(err)
 }
 
 func (t POSIXTarget) WriteFile(ctx context.Context, path string, data []byte) error {
@@ -48,11 +69,12 @@ func (t POSIXTarget) WriteFile(ctx context.Context, path string, data []byte) er
 			return t.NoEscalation("write", path)
 		}
 	}
-	return err
+	return normalizeError(err)
 }
 
 func (POSIXTarget) Readlink(_ context.Context, path string) (string, error) {
-	return os.Readlink(path)
+	dest, err := os.Readlink(path)
+	return dest, normalizeError(err)
 }
 
 func (t POSIXTarget) Symlink(ctx context.Context, tgt, link string) error {
@@ -65,7 +87,7 @@ func (t POSIXTarget) Symlink(ctx context.Context, tgt, link string) error {
 			return t.NoEscalation("symlink", link)
 		}
 	}
-	return err
+	return normalizeError(err)
 }
 
 func (t POSIXTarget) Remove(ctx context.Context, path string) error {
@@ -78,7 +100,7 @@ func (t POSIXTarget) Remove(ctx context.Context, path string) error {
 			return t.NoEscalation("remove", path)
 		}
 	}
-	return err
+	return normalizeError(err)
 }
 
 func (t POSIXTarget) Mkdir(ctx context.Context, path string, mode fs.FileMode) error {
@@ -91,7 +113,7 @@ func (t POSIXTarget) Mkdir(ctx context.Context, path string, mode fs.FileMode) e
 			return t.NoEscalation("mkdir", path)
 		}
 	}
-	return err
+	return normalizeError(err)
 }
 
 func (t POSIXTarget) Chown(ctx context.Context, path string, owner target.Owner) error {
@@ -121,7 +143,7 @@ func (t POSIXTarget) Chown(ctx context.Context, path string, owner target.Owner)
 			return t.NoEscalation("chown", path)
 		}
 	}
-	return err
+	return normalizeError(err)
 }
 
 func (t POSIXTarget) Chmod(ctx context.Context, path string, mode fs.FileMode) error {
@@ -134,7 +156,7 @@ func (t POSIXTarget) Chmod(ctx context.Context, path string, mode fs.FileMode) e
 			return t.NoEscalation("chmod", path)
 		}
 	}
-	return err
+	return normalizeError(err)
 }
 
 func (POSIXTarget) HasUser(_ context.Context, user string) bool {
@@ -154,6 +176,14 @@ func (POSIXTarget) RunCommand(ctx context.Context, cmd string) (target.CommandRe
 	c.Stderr = &stderr
 	err := c.Run()
 	if err != nil {
+		// WARN: check the context before the exit code. CommandContext kills
+		// the process on cancellation, which surfaces as an ExitError with
+		// exit -1; reporting that as a successful run with a weird exit code
+		// loses the cancellation, and the engine classifies errors by
+		// errors.Is(err, context.Canceled).
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return target.CommandResult{}, ctxErr
+		}
 		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			return target.CommandResult{
 				Stdout:   stdout.String(),

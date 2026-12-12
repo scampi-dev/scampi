@@ -32,6 +32,26 @@ func opTimeout(op spec.Op) time.Duration {
 	return defaultOpTimeout
 }
 
+// opDeadlineErr returns a typed timeout when the engine's own per-op budget
+// is what expired, and nil otherwise.
+//
+// runCtx guards against misattribution: if the step context is already done,
+// the run is being cancelled (or carries its own deadline) and the op's
+// failure belongs to that, not to the op budget.
+func opDeadlineErr(runCtx, opCtx context.Context, op spec.Op, phase string) error {
+	if runCtx.Err() != nil {
+		return nil
+	}
+	if !errors.Is(opCtx.Err(), context.DeadlineExceeded) {
+		return nil
+	}
+	return OpTimeoutError{
+		Op:      diagnostic.OpDisplayID(op),
+		Phase:   phase,
+		Timeout: opTimeout(op),
+	}
+}
+
 func validateOpReport(r result.OpReport) {
 	switch r.Outcome {
 	case result.OpSucceeded:
@@ -194,6 +214,11 @@ func (s *scheduler) schedule(n *opNode) {
 		defer opCancel()
 
 		res, err := n.op.Execute(opCtx, s.ctl, s.tgt)
+		if err != nil {
+			if to := opDeadlineErr(s.ctx, opCtx, n.op, "execute"); to != nil {
+				err = to
+			}
+		}
 
 		if err == nil && res.Changed {
 			s.emitExecuted(displayID)
@@ -242,6 +267,9 @@ func (s *scheduler) runChecks(nodes []*opNode) error {
 
 			res, drift, err := n.op.Check(opCtx, s.ctl, s.tgt)
 			if err != nil {
+				if to := opDeadlineErr(ctx, opCtx, n.op, "check"); to != nil {
+					err = to
+				}
 				if s.isDeferred(err) {
 					s.mu.Lock()
 					n.outcome = result.OpWouldChange

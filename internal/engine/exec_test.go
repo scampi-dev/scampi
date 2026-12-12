@@ -4,8 +4,11 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -13,6 +16,7 @@ import (
 	"scampi.dev/scampi/internal/controller"
 	"scampi.dev/scampi/internal/diagnostic"
 	"scampi.dev/scampi/internal/diagnostic/result"
+	"scampi.dev/scampi/internal/errs"
 	"scampi.dev/scampi/internal/spec"
 	"scampi.dev/scampi/internal/target"
 )
@@ -68,6 +72,92 @@ func Test_BuildPlan_PreservesDeclarationOrder(t *testing.T) {
 				t.Fatalf("node %d out of declaration order", i)
 			}
 		}
+	}
+}
+
+// Op timeouts
+// -----------------------------------------------------------------------------
+
+// slowOp blocks until its context is done, so the engine's own per-op
+// deadline is what ends it.
+type slowOp struct {
+	timeout time.Duration
+}
+
+func (o *slowOp) Step() spec.Step        { return nil }
+func (o *slowOp) Timeout() time.Duration { return o.timeout }
+func (o *slowOp) DependsOn() []spec.Op   { return nil }
+func (o *slowOp) Desc() string           { return "slow" }
+func (o *slowOp) ID() string             { return "slow" }
+func (o *slowOp) RequiredCapabilities() capability.Capability {
+	return capability.None
+}
+
+func (o *slowOp) Check(
+	ctx context.Context,
+	_ controller.Controller,
+	_ target.Target,
+) (spec.CheckResult, []spec.DriftDetail, error) {
+	<-ctx.Done()
+	return spec.CheckUnknown, nil, ctx.Err()
+}
+
+func (o *slowOp) Execute(
+	ctx context.Context,
+	_ controller.Controller,
+	_ target.Target,
+) (spec.Result, error) {
+	<-ctx.Done()
+	return spec.Result{}, ctx.Err()
+}
+
+// A target slower than the op budget is a runtime condition. It has to
+// arrive as a typed diagnostic, not as a raw DeadlineExceeded that
+// panicIfNotAbortError reports as a bug in scampi.
+func Test_RunChecks_ReportsOpTimeout(t *testing.T) {
+	nodes, err := buildPlan([]spec.Op{&slowOp{timeout: 10 * time.Millisecond}})
+	if err != nil {
+		t.Fatalf("buildPlan: %v", err)
+	}
+
+	em := diagnostic.NewEmitter(diagnostic.Policy{}, diagnostic.Discard{})
+	ctx := diagnostic.NewCtx(t.Context(), em)
+	s := &scheduler{ctl: controller.NewMem(), tgt: target.NewMemTarget(), ctx: ctx}
+
+	checkErr := s.runChecks(nodes)
+	if checkErr == nil {
+		t.Fatal("expected the op budget to expire")
+	}
+
+	var abort AbortError
+	if !errors.As(checkErr, &abort) {
+		t.Fatalf("expected AbortError, got %T: %v", checkErr, checkErr)
+	}
+	var timeout OpTimeoutError
+	if !errors.As(abort.Causes[0], &timeout) {
+		t.Fatalf("expected OpTimeoutError cause, got %T: %v", abort.Causes[0], abort.Causes[0])
+	}
+	if timeout.Phase != "check" {
+		t.Errorf("phase: got %q, want %q", timeout.Phase, "check")
+	}
+
+	// The whole point: this must not be the BUG path.
+	if got := panicIfNotAbortError(checkErr); got == nil {
+		t.Error("expected the abort to survive panicIfNotAbortError")
+	}
+}
+
+// A deadline the engine did not set (a target's own dial timeout) still must
+// not panic.
+func Test_PanicIfNotAbortError_MapsDeadlineExceeded(t *testing.T) {
+	got := panicIfNotAbortError(errs.WrapErrf(context.DeadlineExceeded, "dialing host"))
+
+	var timeout TimeoutError
+	if !errors.As(got, &timeout) {
+		t.Fatalf("expected TimeoutError, got %T: %v", got, got)
+	}
+	if !strings.Contains(got.Error(), "dialing host") {
+		t.Errorf("cause dropped from the message: %v", got)
 	}
 }
 

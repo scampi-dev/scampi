@@ -93,7 +93,7 @@ func (p *shellPool) acquire(ctx context.Context) (*shellSession, error) {
 		next := bo.NextBackOff()
 		if next == backoff.Stop {
 			<-p.sem
-			return nil, errs.WrapErrf(errSession, "%v", lastOpenErr)
+			return nil, errs.WrapErrf(errSession, "%w", lastOpenErr)
 		}
 		timer := time.NewTimer(next)
 		select {
