@@ -148,7 +148,10 @@ func countRecipients(wrapped string) int {
 	if err != nil {
 		return 0
 	}
-	return strings.Count(string(raw), "-> X25519 ")
+	// Both stanza types are counted: a store written before the
+	// post-quantum migration still carries X25519 stanzas.
+	return strings.Count(string(raw), "-> mlkem768x25519 ") +
+		strings.Count(string(raw), "-> X25519 ")
 }
 
 func requireSecretsFile(cmd *cli.Command) (string, error) {
@@ -162,24 +165,42 @@ func requireSecretsFile(cmd *cli.Command) (string, error) {
 	return f, nil
 }
 
-func requireIdentityAsRecipient(cmd *cli.Command) (*age.X25519Identity, []age.Identity, error) {
+// requireIdentityAsRecipient picks the identity that new values get
+// encrypted to. It returns the first post-quantum key in the file, not
+// identities[0]: a key file holding a legacy key alongside a new one must
+// still decrypt old values with the legacy key while writing new ones to the
+// post-quantum key, which is the whole migration path.
+func requireIdentityAsRecipient(cmd *cli.Command) (*age.HybridIdentity, []age.Identity, error) {
 	identities, err := resolveIdentities(cmd)
 	if err != nil {
 		return nil, nil, cliError(err.Error())
 	}
-	id, ok := identities[0].(*age.X25519Identity)
-	if !ok {
-		return nil, nil, cliError("identity is not an X25519 key")
+	for _, id := range identities {
+		if h, ok := id.(*age.HybridIdentity); ok {
+			return h, identities, nil
+		}
 	}
-	return id, identities, nil
+	return nil, nil, cliErrorHint(
+		"no post-quantum age identity found",
+		"run `scampi secrets init` to generate one, then "+
+			"`scampi secrets recrypt` to re-encrypt existing secrets",
+	)
 }
 
-func parseRecipients(cmd *cli.Command, self *age.X25519Identity) ([]age.Recipient, error) {
+// parseRecipients builds the recipient list for an encrypt. Every recipient
+// must be post-quantum: age refuses to mix a HybridRecipient with a
+// pre-quantum one, since the weakest recipient would decide the file's
+// resistance.
+func parseRecipients(cmd *cli.Command, self *age.HybridIdentity) ([]age.Recipient, error) {
 	recipients := []age.Recipient{self.Recipient()}
 	for _, s := range cmd.StringSlice("recipient") {
-		r, err := age.ParseX25519Recipient(s)
+		r, err := age.ParseHybridRecipient(s)
 		if err != nil {
-			return nil, cliError(fmt.Sprintf("invalid recipient %q: %s", s, err))
+			return nil, cliErrorHint(
+				fmt.Sprintf("invalid recipient %q: %s", s, err),
+				"recipients must be post-quantum age public keys (age1pq...); "+
+					"the holder generates one with `scampi secrets init`",
+			)
 		}
 		recipients = append(recipients, r)
 	}
@@ -266,7 +287,7 @@ func secretsInitCmd() *cli.Command {
 				}
 			}
 
-			identity, err := age.GenerateX25519Identity()
+			identity, err := age.GenerateHybridIdentity()
 			if err != nil {
 				return cliError("generating keypair: " + err.Error())
 			}
@@ -295,14 +316,9 @@ func secretsPubkeyCmd() *cli.Command {
 		Name:  "pubkey",
 		Usage: "Print the public key for the current age identity",
 		Action: func(_ context.Context, cmd *cli.Command) error {
-			identities, err := resolveIdentities(cmd)
+			id, _, err := requireIdentityAsRecipient(cmd)
 			if err != nil {
-				return cliError(err.Error())
-			}
-
-			id, ok := identities[0].(*age.X25519Identity)
-			if !ok {
-				return cliError("identity is not an X25519 key")
+				return err
 			}
 
 			_, _ = fmt.Println(id.Recipient().String())

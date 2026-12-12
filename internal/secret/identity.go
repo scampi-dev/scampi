@@ -27,14 +27,15 @@ func ResolveIdentities(
 	lookupEnv func(string) (string, bool),
 	readFile func(string) ([]byte, error),
 ) ([]age.Identity, error) {
-	// 1. Raw key from environment
+	// 1. Raw key from environment. ParseIdentities, not ParseX25519Identity:
+	// the env path must accept post-quantum keys too.
 	if raw, ok := lookupEnv(envAgeKey); ok && raw != "" {
-		id, err := age.ParseX25519Identity(strings.TrimSpace(raw))
+		ids, err := age.ParseIdentities(strings.NewReader(strings.TrimSpace(raw)))
 		if err != nil {
 			// bare-error: identity file error, wrapped by SecretBackendError before reaching engine
 			return nil, errs.Errorf("parsing %s: %w", envAgeKey, err)
 		}
-		return []age.Identity{id}, nil
+		return ids, nil
 	}
 
 	// 2. Key file path from environment
