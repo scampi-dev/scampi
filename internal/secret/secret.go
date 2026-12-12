@@ -23,10 +23,15 @@ func SortedKeys(m map[string]string) []string {
 	return keys
 }
 
-// PlaceholderBackend returns placeholder values for all known keys.
-// Used by the LSP to continue evaluation without real secret access.
-// Cause records why the real backend failed, so the LSP can surface it
-// as a non-fatal hint.
+// PlaceholderBackend returns placeholder values for all known keys, so
+// analysis can continue without real secret access.
+//
+// WARN: lenient mode only. Reaching this on the engine path means a target
+// gets converged with the literal "<secret>", which the redactor then masks
+// in output as if it were a real value.
+//
+// Cause records why the real backend failed, for surfacing as a non-fatal
+// hint.
 type PlaceholderBackend struct {
 	KeyMap map[string]string
 	Cause  error

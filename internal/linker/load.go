@@ -141,7 +141,7 @@ func Analyze(
 		eval.WithUserModules(userMods),
 		eval.WithSiblingModules(siblingMods),
 		eval.WithEnv(ctl.LookupEnv),
-		eval.WithBuiltinFunc("secrets.from_age", secretFromAge(configDir, ctl.LookupEnv, readFile)),
+		eval.WithBuiltinFunc("secrets.from_age", secretFromAge(configDir, ctl.LookupEnv, readFile, o.lenient)),
 		eval.WithBuiltinFunc("secrets.from_file", secretFromFile(configDir, readFile)),
 		eval.WithBuiltinFunc("secrets.get", secretGetBuiltin(o.redactor)),
 		eval.WithBuiltinFunc("std.secret_env", secretEnvBuiltin(ctl.LookupEnv, o.redactor)),
@@ -224,6 +224,7 @@ func secretFromAge(
 	configDir string,
 	envLookup func(string) (string, bool),
 	readFile func(string) ([]byte, error),
+	lenient bool,
 ) eval.BuiltinFunc {
 	return func(positional []eval.Value, kwargs map[string]eval.Value) (eval.Value, string) {
 		path := stringArg(positional, kwargs, "path")
@@ -247,6 +248,14 @@ func secretFromAge(
 		}
 		identities, idErr := secret.ResolveIdentities(lookup, readFile)
 		if idErr != nil {
+			// Only analysis tooling may substitute placeholders. On the
+			// engine path this has to abort: converging a target with the
+			// literal "<secret>" is worse than not converging it, and the
+			// redactor masks the placeholder too, so even -vv output looks
+			// like a healthy secret.
+			if !lenient {
+				return nil, "resolving age identity: " + idErr.Error()
+			}
 			keys := make(map[string]string, len(raw))
 			for k := range raw {
 				keys[k] = "<secret>"

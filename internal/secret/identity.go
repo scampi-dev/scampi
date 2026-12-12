@@ -3,6 +3,8 @@
 package secret
 
 import (
+	"errors"
+	"io/fs"
 	"path/filepath"
 	"strings"
 
@@ -52,6 +54,13 @@ func ResolveIdentities(
 	ids, err := parseKeyFile(readFile, defaultPath)
 	if err == nil {
 		return ids, nil
+	}
+	// A key file that is present but broken is not the same as no key file.
+	// Telling someone to create a file that is already there sends them in
+	// the wrong direction, so only claim absence when it is actually absent.
+	if !errors.Is(err, fs.ErrNotExist) {
+		// bare-error: identity file error, wrapped by SecretBackendError before reaching engine
+		return nil, err
 	}
 
 	// bare-error: identity file error, wrapped by SecretBackendError before reaching engine
