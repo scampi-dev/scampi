@@ -272,16 +272,16 @@ std.deploy(name = "test", targets = [host]) {
 // Age backend integration tests
 // -----------------------------------------------------------------------------
 
-func ageTestKeypair(t *testing.T) *age.X25519Identity {
+func ageTestKeypair(t *testing.T) *age.HybridIdentity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatalf("generating keypair: %v", err)
 	}
 	return id
 }
 
-func ageEncryptedJSON(t *testing.T, id *age.X25519Identity, kv map[string]string) []byte {
+func ageEncryptedJSON(t *testing.T, id *age.HybridIdentity, kv map[string]string) []byte {
 	t.Helper()
 	encrypted := make(map[string]string, len(kv))
 	for k, v := range kv {

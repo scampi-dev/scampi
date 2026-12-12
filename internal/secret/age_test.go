@@ -11,11 +11,25 @@ import (
 	"filippo.io/age"
 )
 
-func generateTestKeypair(t *testing.T) *age.X25519Identity {
+func generateTestKeypair(t *testing.T) *age.HybridIdentity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatalf("generating keypair: %v", err)
+	}
+	return id
+}
+
+// legacyTestKey is a throwaway pre-quantum key, hardcoded rather than
+// generated so the compatibility test does not call the deprecated
+// GenerateX25519Identity. It guards nothing real.
+const legacyTestKey = "AGE-SECRET-KEY-18C7V4V3FQM65070MACEUSXY99Z3Z2HCS9AVFKNMFD8QK70PUNSFS2UM8XG"
+
+func legacyTestKeypair(t *testing.T) *age.X25519Identity {
+	t.Helper()
+	id, err := age.ParseX25519Identity(legacyTestKey)
+	if err != nil {
+		t.Fatalf("parsing legacy key: %v", err)
 	}
 	return id
 }
@@ -34,6 +48,25 @@ func Test_Age_RoundTripsPlaintext(t *testing.T) {
 
 	if !IsAgeEncrypted(encrypted) {
 		t.Fatalf("encrypted value should have AGE[...] wrapper, got %q", encrypted)
+	}
+
+	decrypted, err := DecryptValue(encrypted, []age.Identity{id})
+	if err != nil {
+		t.Fatalf("DecryptValue: %v", err)
+	}
+
+	if decrypted != plaintext {
+		t.Errorf("round-trip mismatch: got %q, want %q", decrypted, plaintext)
+	}
+}
+
+func Test_Age_DecryptsPreQuantumValues(t *testing.T) {
+	id := legacyTestKeypair(t)
+	plaintext := "hunter2"
+
+	encrypted, err := EncryptValue(plaintext, []age.Recipient{id.Recipient()})
+	if err != nil {
+		t.Fatalf("EncryptValue: %v", err)
 	}
 
 	decrypted, err := DecryptValue(encrypted, []age.Identity{id})
