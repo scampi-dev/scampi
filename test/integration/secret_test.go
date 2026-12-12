@@ -410,9 +410,10 @@ std.deploy(name = "test", targets = [host]) {
 	}
 }
 
-// Test_Secret_AgeFallsBackToPlaceholderWithoutIdentity verifies that missing identity falls back to
-// a placeholder backend (knows keys, can't decrypt).
-func Test_Secret_AgeFallsBackToPlaceholderWithoutIdentity(t *testing.T) {
+// Test_Secret_AgeAbortsWithoutIdentity pins the engine path against the
+// placeholder backend. An unresolvable identity used to degrade silently and
+// converge the target with the literal "<secret>", at exit 0.
+func Test_Secret_AgeAbortsWithoutIdentity(t *testing.T) {
 	id := ageTestKeypair(t)
 
 	cfgStr := `
@@ -454,25 +455,18 @@ std.deploy(name = "test", targets = [host]) {
 	em := diagnostic.NewEmitter(diagnostic.Policy{}, rec)
 	store := diagnostic.NewInputStore()
 
-	// Placeholder returns "<secret>" as the value. The template
-	// should render with that placeholder value.
 	e, err := loadAndResolve(t, cfgStr, ctl, tgt, em, store)
-	if err != nil {
-		t.Fatalf("setup failed: %v", err)
-	}
-	defer e.Close()
-
-	_, err = e.Apply(diagnostic.NewCtx(t.Context(), em))
-	if err != nil {
-		t.Fatalf("Apply failed: %v\n%s", err, rec)
+	if err == nil {
+		defer e.Close()
+		t.Fatalf("expected an abort when no age identity resolves\n%s", rec)
 	}
 
-	data, ok := tgt.Files["/out.txt"]
-	if !ok {
-		t.Fatal("destination file not created")
+	if !recContains(rec, "age identity") {
+		t.Errorf("expected a diagnostic naming the identity failure, got: %v", rec.Diagnostics)
 	}
-	if string(data) != "pass=<secret>" {
-		t.Errorf("unexpected content: got %q, want %q", data, "pass=<secret>")
+
+	if data, ok := tgt.Files["/out.txt"]; ok {
+		t.Errorf("target was written despite the identity failure: %q", data)
 	}
 }
 
