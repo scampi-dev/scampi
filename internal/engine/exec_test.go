@@ -4,10 +4,15 @@ package engine
 
 import (
 	"context"
+	"sync"
 	"testing"
+
+	"golang.org/x/sync/errgroup"
 
 	"scampi.dev/scampi/internal/capability"
 	"scampi.dev/scampi/internal/controller"
+	"scampi.dev/scampi/internal/diagnostic"
+	"scampi.dev/scampi/internal/diagnostic/result"
 	"scampi.dev/scampi/internal/spec"
 	"scampi.dev/scampi/internal/target"
 )
@@ -63,5 +68,193 @@ func Test_BuildPlan_PreservesDeclarationOrder(t *testing.T) {
 				t.Fatalf("node %d out of declaration order", i)
 			}
 		}
+	}
+}
+
+// Stale-satisfied propagation
+// -----------------------------------------------------------------------------
+
+// cacheOp models a dependency that replaces shared state when it runs, like
+// the download op refreshing a cached file.
+type cacheOp struct {
+	mu      sync.Mutex
+	fresh   *bool
+	checkAs spec.CheckResult
+}
+
+func (o *cacheOp) Step() spec.Step { return nil }
+
+func (o *cacheOp) Check(
+	context.Context,
+	controller.Controller,
+	target.Target,
+) (spec.CheckResult, []spec.DriftDetail, error) {
+	return o.checkAs, nil, nil
+}
+
+func (o *cacheOp) Execute(
+	context.Context,
+	controller.Controller,
+	target.Target,
+) (spec.Result, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	*o.fresh = true
+	return spec.Result{Changed: true}, nil
+}
+
+func (o *cacheOp) DependsOn() []spec.Op                        { return nil }
+func (o *cacheOp) RequiredCapabilities() capability.Capability { return capability.None }
+
+// consumerOp models a dependent that compares itself against the shared
+// state, reporting Satisfied while that state is stale. That is exactly what
+// a copy op does when it compares the destination against a cache its
+// download op has not refreshed yet.
+type consumerOp struct {
+	mu       sync.Mutex
+	fresh    *bool
+	deps     []spec.Op
+	executed bool
+}
+
+func (o *consumerOp) Step() spec.Step { return nil }
+
+func (o *consumerOp) Check(
+	context.Context,
+	controller.Controller,
+	target.Target,
+) (spec.CheckResult, []spec.DriftDetail, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if *o.fresh {
+		return spec.CheckUnsatisfied, nil, nil
+	}
+	return spec.CheckSatisfied, nil, nil
+}
+
+func (o *consumerOp) Execute(
+	context.Context,
+	controller.Controller,
+	target.Target,
+) (spec.Result, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.executed = true
+	return spec.Result{Changed: true}, nil
+}
+
+func (o *consumerOp) DependsOn() []spec.Op                        { return o.deps }
+func (o *consumerOp) RequiredCapabilities() capability.Capability { return capability.None }
+
+func (o *consumerOp) ran() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.executed
+}
+
+// runOps drives one step's op DAG exactly the way runStep does: one Check
+// pass, then execute whatever is left unsatisfied.
+func runOps(t *testing.T, ops []spec.Op) {
+	t.Helper()
+
+	nodes, err := buildPlan(ops)
+	if err != nil {
+		t.Fatalf("buildPlan: %v", err)
+	}
+
+	em := diagnostic.NewEmitter(diagnostic.Policy{}, diagnostic.Discard{})
+	ctx := diagnostic.NewCtx(t.Context(), em)
+
+	s := &scheduler{ctl: controller.NewMem(), tgt: target.NewMemTarget()}
+	grp, gctx := errgroup.WithContext(ctx)
+	s.grp = grp
+	s.ctx = ctx.With(gctx)
+
+	if err := s.runChecks(nodes); err != nil {
+		t.Fatalf("runChecks: %v", err)
+	}
+	s.initPending(nodes)
+
+	// Same lock runStep takes: scheduled goroutines decrement pending on
+	// their dependents while this loop is still reading node state.
+	s.mu.Lock()
+	for _, n := range nodes {
+		if !n.satisfied && n.pending == 0 {
+			s.schedule(n)
+		}
+	}
+	s.mu.Unlock()
+
+	if err := s.grp.Wait(); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+}
+
+// A dependent Check'd against state its dependency is about to replace must
+// still run, or the run reports success with the destination a full run
+// behind.
+func Test_RunStep_ExecutesDependentsOfChangedDeps(t *testing.T) {
+	fresh := false
+	dep := &cacheOp{fresh: &fresh, checkAs: spec.CheckUnsatisfied}
+	consumer := &consumerOp{fresh: &fresh, deps: []spec.Op{dep}}
+
+	runOps(t, []spec.Op{dep, consumer})
+
+	if !fresh {
+		t.Fatal("dependency did not execute, test setup is wrong")
+	}
+	if !consumer.ran() {
+		t.Error("dependent was skipped even though its dependency executed")
+	}
+}
+
+// The converged case must stay quiet, or the fix above degrades into
+// "always execute everything".
+func Test_RunStep_SkipsDependentsWhenDepsSatisfied(t *testing.T) {
+	fresh := false
+	dep := &cacheOp{fresh: &fresh, checkAs: spec.CheckSatisfied}
+	consumer := &consumerOp{fresh: &fresh, deps: []spec.Op{dep}}
+
+	runOps(t, []spec.Op{dep, consumer})
+
+	if fresh {
+		t.Error("satisfied dependency should not have executed")
+	}
+	if consumer.ran() {
+		t.Error("satisfied dependent should not have executed")
+	}
+}
+
+func Test_ClearStaleSatisfied_PropagatesThroughChains(t *testing.T) {
+	a := &orderOp{}
+	b := &orderOp{deps: []spec.Op{a}}
+	c := &orderOp{deps: []spec.Op{b}}
+	independent := &orderOp{}
+
+	nodes, err := buildPlan([]spec.Op{a, b, c, independent})
+	if err != nil {
+		t.Fatalf("buildPlan: %v", err)
+	}
+
+	nodes[0].satisfied = false
+	for _, n := range nodes[1:] {
+		n.satisfied = true
+		n.outcome = result.OpSkipped
+	}
+
+	clearStaleSatisfied(nodes)
+
+	for i, n := range nodes[:3] {
+		if n.satisfied {
+			t.Errorf("node %d still satisfied after an upstream op was cleared", i)
+		}
+	}
+	for i, n := range nodes[1:3] {
+		if n.outcome != opOutcomeUnknown {
+			t.Errorf("node %d kept its skipped outcome", i+1)
+		}
+	}
+	if !nodes[3].satisfied {
+		t.Error("independent satisfied op was cleared")
 	}
 }

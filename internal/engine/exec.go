@@ -287,7 +287,44 @@ func (s *scheduler) runChecks(nodes []*opNode) error {
 		})
 	}
 
-	return g.Wait()
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	clearStaleSatisfied(nodes)
+	return nil
+}
+
+// clearStaleSatisfied unmarks ops that Check found satisfied but whose
+// dependencies are going to run anyway.
+//
+// WARN: Check runs once, for every op, before anything executes. So a
+// dependent compares itself against pre-execution state. A copy op whose
+// download op is about to replace the cached file reports Satisfied against
+// the OLD cache, gets skipped, and leaves the destination one run behind
+// while the run claims success.
+//
+// Re-running such an op is safe: every Execute re-verifies state, so a
+// needless re-run is a no-op rather than a double write. Fixpoint rather than
+// a topological walk because node order is not guaranteed topological; it
+// terminates because the flag only ever goes true to false.
+func clearStaleSatisfied(nodes []*opNode) {
+	for changed := true; changed; {
+		changed = false
+		for _, n := range nodes {
+			if !n.satisfied {
+				continue
+			}
+			for _, d := range n.deps {
+				if d.satisfied {
+					continue
+				}
+				n.satisfied = false
+				n.outcome = opOutcomeUnknown
+				changed = true
+				break
+			}
+		}
+	}
 }
 
 // isDeferred returns true when err references a missing resource that an
