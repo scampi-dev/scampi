@@ -217,3 +217,109 @@ std.deploy(name = "fail", targets = [mock]) {
 		t.Errorf("expected at least one TestFail diagnostic")
 	}
 }
+
+// Unverified expectations
+// -----------------------------------------------------------------------------
+
+// A mock carrying expectations that no deploy targets is never Created, so
+// nothing registers it and the verify loop cannot see it. Silently skipping
+// it means a typo in a targets list disables a test's assertions while the
+// run still reports passed.
+func Test_RunLangTestFile_ReportsUnusedMock(t *testing.T) {
+	src := `module main
+
+import "std"
+import "std/posix"
+import "std/test"
+import "std/test/matchers"
+
+let used = test.target_in_memory(
+  name = "used",
+  initial = test.InitialState {
+    dirs = ["/etc"],
+  },
+  expect = test.ExpectedState {
+    files = {
+      "/etc/foo": matchers.has_substring("hello"),
+    },
+  },
+)
+
+let forgotten = test.target_in_memory(
+  name = "forgotten",
+  expect = test.ExpectedState {
+    files = {
+      "/etc/never": matchers.is_present(),
+    },
+  },
+)
+
+std.deploy(name = "smoke", targets = [used]) {
+  posix.copy {
+    dest = "/etc/foo"
+    src = posix.source_inline { content = "hello world" }
+    perm = "0644"
+    owner = "root"
+    group = "root"
+  }
+}
+`
+	path := writeTestFile(t, "unused_test.scampi", src)
+	ctx, displ := newTestCtx(t)
+	passed, failed, err := runLangTestFile(ctx, path, controller.Posix{})
+	if err != nil {
+		t.Fatalf("runLangTestFile: %v", err)
+	}
+	if failed != 1 {
+		t.Errorf("want 1 failed for the unused mock, got %d/%d (diags=%d)",
+			passed, failed, len(displ.events))
+	}
+	if passed != 1 {
+		t.Errorf("the used mock should still pass, got %d passed", passed)
+	}
+}
+
+// A mock with no expectations at all is a deliberate placeholder, not a
+// broken test, so leaving it out of every deploy must stay silent.
+func Test_RunLangTestFile_IgnoresUnusedMockWithoutExpect(t *testing.T) {
+	src := `module main
+
+import "std"
+import "std/posix"
+import "std/test"
+import "std/test/matchers"
+
+let used = test.target_in_memory(
+  name = "used",
+  initial = test.InitialState {
+    dirs = ["/etc"],
+  },
+  expect = test.ExpectedState {
+    files = {
+      "/etc/foo": matchers.has_substring("hello"),
+    },
+  },
+)
+
+let spare = test.target_in_memory(name = "spare")
+
+std.deploy(name = "smoke", targets = [used]) {
+  posix.copy {
+    dest = "/etc/foo"
+    src = posix.source_inline { content = "hello world" }
+    perm = "0644"
+    owner = "root"
+    group = "root"
+  }
+}
+`
+	path := writeTestFile(t, "spare_test.scampi", src)
+	ctx, _ := newTestCtx(t)
+	passed, failed, err := runLangTestFile(ctx, path, controller.Posix{})
+	if err != nil {
+		t.Fatalf("runLangTestFile: %v", err)
+	}
+	if passed != 1 || failed != 0 {
+		t.Errorf("want 1 passed / 0 failed, got %d/%d", passed, failed)
+	}
+}

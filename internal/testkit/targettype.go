@@ -63,10 +63,16 @@ func (t MemTargetKind) Create(
 		if expect, ok := cfg.Expect.(*eval.StructVal); ok {
 			entry.Expect = expect
 		}
+		if initial, ok := cfg.Initial.(*eval.StructVal); ok {
+			entry.Initial = initial
+		}
 		// Dedupe by name - multi-deploy tests trigger Create once
 		// per Config but want to share a single backing
 		// MemTarget so the verifier sees the combined state.
-		canonical := t.Registry.AddMemTarget(entry)
+		canonical, err := t.Registry.AddMemTarget(entry)
+		if err != nil {
+			return nil, err
+		}
 		return canonical.Mock, nil
 	}
 	return mock, nil

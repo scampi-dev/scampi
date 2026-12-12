@@ -22,9 +22,10 @@ type TestRegistry struct {
 // MemTargetEntry pairs an in-memory POSIX mock with the expectations
 // declared on its constructor call.
 type MemTargetEntry struct {
-	Name   string
-	Mock   *target.MemTarget
-	Expect *eval.StructVal // the `expect` field, may be nil
+	Name    string
+	Mock    *target.MemTarget
+	Expect  *eval.StructVal // the `expect` field, may be nil
+	Initial *eval.StructVal // the `initial` field, may be nil
 }
 
 // NewTestRegistry returns a fresh empty registry.
@@ -41,16 +42,30 @@ func NewTestRegistry() *TestRegistry {
 // engine.New call wraps a separate Config and triggers its
 // own MemTargetKind.Create, but we want all of them to share the
 // same MemTarget so the verifier sees the combined post-apply state.
-func (r *TestRegistry) AddMemTarget(e MemTargetEntry) MemTargetEntry {
+//
+// WARN: dedupe only when it is the SAME declaration arriving twice,
+// identified by the value pointers. Two distinct declarations sharing a
+// name must be an error: they get one mock between them, so the loser's
+// expectations and seed state vanish and the run still reports passed.
+//
+// NOTE: that error is unreachable through the linker today, because
+// DeclaredConfig.Targets is a name-keyed map and collapses same-named
+// declarations before Create sees both (#507). The guard stays as the
+// backstop for when that is fixed.
+func (r *TestRegistry) AddMemTarget(e MemTargetEntry) (MemTargetEntry, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, existing := range r.memTargets {
-		if existing.Name == e.Name {
-			return existing
+		if existing.Name != e.Name {
+			continue
 		}
+		if existing.Expect == e.Expect && existing.Initial == e.Initial {
+			return existing, nil
+		}
+		return MemTargetEntry{}, &DuplicateMockError{Name: e.Name}
 	}
 	r.memTargets = append(r.memTargets, e)
-	return e
+	return e, nil
 }
 
 // MemTargets returns a snapshot of every in-memory POSIX mock

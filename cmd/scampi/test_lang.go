@@ -6,6 +6,7 @@ import (
 	"scampi.dev/scampi/internal/controller"
 	"scampi.dev/scampi/internal/diagnostic"
 	"scampi.dev/scampi/internal/engine"
+	"scampi.dev/scampi/internal/lang/eval"
 	"scampi.dev/scampi/internal/linker"
 	"scampi.dev/scampi/internal/spec"
 	"scampi.dev/scampi/internal/testkit"
@@ -46,6 +47,26 @@ func runLangTestFile(
 			return 0, 0, applyErr
 		}
 		e.Close()
+	}
+
+	// A mock no deploy references is never Created, so nothing ever
+	// registered it and the verify loop below cannot see it. Silently
+	// skipping its expectations means a typo in a targets list disables a
+	// test's assertions while the run still reports passed.
+	ran := make(map[string]bool, len(tests.MemTargets()))
+	for _, entry := range tests.MemTargets() {
+		ran[entry.Name] = true
+	}
+	for name, declared := range cfg.Targets {
+		mock, ok := declared.Config.(*testkit.MemTargetConfig)
+		if !ok || ran[name] {
+			continue
+		}
+		if _, hasExpect := mock.Expect.(*eval.StructVal); !hasExpect {
+			continue
+		}
+		failed++
+		ctx.Raise(&testkit.UnusedMockError{Name: name})
 	}
 
 	// Verify each registered mock against its declared expect.

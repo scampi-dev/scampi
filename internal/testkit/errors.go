@@ -47,6 +47,56 @@ func (e TestFail) Diagnostic() event.Event {
 	}
 }
 
+// DuplicateMockError reports two distinct test.target_in_memory
+// declarations sharing one name.
+type DuplicateMockError struct {
+	Name string
+}
+
+func (e *DuplicateMockError) Error() string {
+	return "testkit: duplicate mock target name " + e.Name
+}
+
+func (e *DuplicateMockError) Diagnostic() event.Event {
+	return event.Error{
+		Impact: event.ImpactAbort,
+		Template: event.Template{
+			ID:   CodeDuplicateMock,
+			Text: `two test.target_in_memory declarations are both named "{{.Name}}"`,
+			Hint: "give each mock its own name",
+			Help: "Mocks are keyed by name, so same-named declarations share " +
+				"one mock and only one set of `expect` and `initial` values " +
+				"survives. The test would still report as passing.",
+			Data: e,
+		},
+	}
+}
+
+// UnusedMockError reports a mock that declares expectations but is
+// listed in no deploy's targets, so nothing ever verified it.
+type UnusedMockError struct {
+	Name string
+}
+
+func (e *UnusedMockError) Error() string {
+	return "testkit: mock " + e.Name + " declares expect but is used by no deploy"
+}
+
+func (e *UnusedMockError) Diagnostic() event.Event {
+	return event.Error{
+		Impact: event.ImpactAbort,
+		Template: event.Template{
+			ID:   CodeUnusedMock,
+			Text: `mock "{{.Name}}" declares expect but no deploy targets it`,
+			Hint: `add "{{.Name}}" to a deploy's targets list, or drop its expect block`,
+			Help: "Expectations are only verified for mocks the engine actually " +
+				"ran against. A typo in a targets list disables a test's " +
+				"assertions while it still reports as passing.",
+			Data: e,
+		},
+	}
+}
+
 // TestSummary is emitted at the end of a test file run with the
 // total pass/fail counts.
 type TestSummary struct {
