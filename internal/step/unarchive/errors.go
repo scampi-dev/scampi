@@ -122,6 +122,34 @@ func (e ArchiveReadError) Diagnostic() event.Event {
 	}
 }
 
+// EntryEscapesDestError is raised when an archive entry resolves to a path
+// outside the destination directory.
+type EntryEscapesDestError struct {
+	Entry string
+	Dest  string
+}
+
+func (e EntryEscapesDestError) Error() string {
+	return fmt.Sprintf("archive entry %q escapes destination %q", e.Entry, e.Dest)
+}
+
+func (e EntryEscapesDestError) Diagnostic() event.Event {
+	return event.Error{
+		Impact: event.ImpactAbort,
+		Template: event.Template{
+			ID:   CodeEntryEscapesDest,
+			Text: `archive entry "{{.Entry}}" would be written outside "{{.Dest}}"`,
+			Hint: "the archive is malformed or hostile; extract it by hand " +
+				"and inspect it before trusting it",
+			Help: "Entry names are relative to the destination. One " +
+				"resolving outside it would let the archive write anywhere " +
+				"the target can reach, so extraction stops here rather " +
+				"than planting part of it.",
+			Data: e,
+		},
+	}
+}
+
 func extractionAdvice(stderr string) string {
 	lower := strings.ToLower(stderr)
 	if strings.Contains(lower, "cannot open") ||

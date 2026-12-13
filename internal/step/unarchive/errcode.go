@@ -11,4 +11,5 @@ const (
 	CodeArchiveReadEntry   errs.Code = "step.unarchive.ArchiveReadEntry"
 	CodeArchiveRead        errs.Code = "step.unarchive.ArchiveRead"
 	CodePartialOwnership   errs.Code = "step.unarchive.PartialOwnership"
+	CodeEntryEscapesDest   errs.Code = "step.unarchive.EntryEscapesDest"
 )

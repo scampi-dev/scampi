@@ -288,6 +288,25 @@ func (op *unarchiveOp) extractWithGo(
 	}
 }
 
+// resolveEntry joins an archive entry name onto dest and rejects anything
+// that lands outside it.
+//
+// WARN: filepath.Rel, not a HasPrefix test. A prefix test without a trailing
+// separator lets a sibling directory through: dest "/opt/app" with the entry
+// "../app-backup/x" cleans to "/opt/app-backup/x", which has "/opt/app" as a
+// prefix and used to pass.
+//
+// Rejecting, not skipping. The old code silently continued, so a malicious
+// archive planted what it could and the step still reported success.
+func resolveEntry(dest, name string) (string, error) {
+	path := filepath.Join(dest, name)
+	rel, err := filepath.Rel(filepath.Clean(dest), filepath.Clean(path))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", EntryEscapesDestError{Entry: name, Dest: dest}
+	}
+	return path, nil
+}
+
 func extractTar(ctx context.Context, fsTgt target.Filesystem, r io.Reader, dest string) error {
 	tr := tar.NewReader(r)
 	for {
@@ -299,9 +318,9 @@ func extractTar(ctx context.Context, fsTgt target.Filesystem, r io.Reader, dest 
 			return ArchiveReadError{Format: "tar", Err: err}
 		}
 
-		path := filepath.Join(dest, hdr.Name)
-		if !strings.HasPrefix(filepath.Clean(path), filepath.Clean(dest)) {
-			continue // skip entries that escape dest (zip-slip protection)
+		path, err := resolveEntry(dest, hdr.Name)
+		if err != nil {
+			return err
 		}
 
 		switch hdr.Typeflag {
@@ -328,9 +347,9 @@ func extractZip(ctx context.Context, fsTgt target.Filesystem, data []byte, dest 
 	}
 
 	for _, f := range zr.File {
-		path := filepath.Join(dest, f.Name)
-		if !strings.HasPrefix(filepath.Clean(path), filepath.Clean(dest)) {
-			continue // zip-slip protection
+		path, err := resolveEntry(dest, f.Name)
+		if err != nil {
+			return err
 		}
 
 		if f.FileInfo().IsDir() {
@@ -366,18 +385,23 @@ func (op *unarchiveOp) extractNested(
 	cmdTgt target.Command,
 	remaining int,
 ) error {
-	findCmd := fmt.Sprintf("find %s -type f \\( %s \\)", op.dest, archiveExtensions())
+	// WARN: -print0 and null splitting. Newline-separated find output cannot
+	// be parsed safely: a filename containing a newline (legal on POSIX, and
+	// an archive author picks its own names) would split into fragments and
+	// the rm below would delete whatever those fragments happened to name.
+	findCmd := fmt.Sprintf(
+		"find %s -type f \\( %s \\) -print0",
+		target.ShellQuote(op.dest), archiveExtensions(),
+	)
 	res, err := cmdTgt.RunPrivileged(ctx, findCmd)
 	if err != nil {
 		return sharedop.DiagnoseTargetError(err)
 	}
-	if res.ExitCode != 0 || strings.TrimSpace(res.Stdout) == "" {
+	if res.ExitCode != 0 || res.Stdout == "" {
 		return nil
 	}
 
-	lines := strings.SplitSeq(strings.TrimSpace(res.Stdout), "\n")
-	for archivePath := range lines {
-		archivePath = strings.TrimSpace(archivePath)
+	for archivePath := range strings.SplitSeq(res.Stdout, "\x00") {
 		if archivePath == "" {
 			continue
 		}
@@ -403,7 +427,7 @@ func (op *unarchiveOp) extractNested(
 		}
 
 		// Remove nested archive
-		rmCmd := "rm " + archivePath
+		rmCmd := "rm " + target.ShellQuote(archivePath)
 		rmRes, err := cmdTgt.RunPrivileged(ctx, rmCmd)
 		if err != nil {
 			return sharedop.DiagnoseTargetError(err)
