@@ -1,0 +1,8 @@
+module main
+
+func greet(who: string, excited: bool) string {
+  return who
+}
+
+// The same argument twice: one of the two values is silently discarded.
+let g = greet(who = "a", who = "b", excited = true)

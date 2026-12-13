@@ -369,39 +369,111 @@ func (c *Checker) typeCheckCallArgs(call *ast.CallExpr, ft *FuncType, ufcs bool)
 	// even without `= none`, mirroring the struct-field rule above
 	// in checkStructLit. Without this, every stub function with a
 	// `T?` parameter would (incorrectly) require it positionally.
-	minArgs := 0
-	for _, p := range ft.Params[recvOffset:] {
-		if !p.HasDef && !isOptional(p.Type) {
-			minArgs++
-		}
-	}
-	if len(call.Args) < minArgs {
-		c.errAt(call.SrcSpan, CodeTooFewArgs, "too few arguments")
-	}
+	params := ft.Params[recvOffset:]
+
 	if len(call.Args) > availParams {
 		c.errAt(call.SrcSpan, CodeTooManyArgs, "too many arguments")
 	}
+
+	// WARN: bind args to params, do not count them. A bare count said
+	// std.env(nmae = "HOME") satisfied a one-required-param signature: the
+	// typo matched nothing, was skipped without a diagnostic, and the call
+	// died at runtime with `required environment variable "" is not set`,
+	// never mentioning nmae.
+	bound := make(map[string]token.Span, len(params))
+	sawUnknown := false
 	for i, arg := range call.Args {
 		argT := c.typeOf(arg.Value)
-		if argT == nil {
+
+		var param *FieldDef
+		switch {
+		case arg.Name != nil:
+			name := arg.Name.Name
+			if prev, dup := bound[name]; dup {
+				_ = prev
+				c.errAt(arg.Name.SrcSpan, CodeDuplicateArg,
+					"duplicate argument "+name)
+				continue
+			}
+			param = findParam(params, name)
+			if param == nil {
+				sawUnknown = true
+				c.errAt(arg.Name.SrcSpan, CodeUnknownArg,
+					"unknown argument "+name+"; "+paramNameList(params))
+				continue
+			}
+			bound[name] = arg.Name.SrcSpan
+		case i < availParams:
+			param = params[i]
+			if prev, dup := bound[param.Name]; dup {
+				_ = prev
+				c.errAt(arg.Value.Span(), CodeDuplicateArg,
+					"duplicate argument "+param.Name)
+				continue
+			}
+			bound[param.Name] = arg.Value.Span()
+		}
+
+		if param == nil || argT == nil {
 			continue
 		}
-		var paramT Type
-		if arg.Name != nil {
-			for _, p := range ft.Params[recvOffset:] {
-				if p.Name == arg.Name.Name {
-					paramT = p.Type
-					break
-				}
-			}
-		} else if i < availParams {
-			paramT = ft.Params[recvOffset+i].Type
-		}
-		if paramT != nil && !IsAssignableTo(argT, paramT) {
+		if !IsAssignableTo(argT, param.Type) {
 			c.errAt(arg.Value.Span(), CodeArgTypeMismatch,
-				"argument type mismatch: got "+argT.String()+", want "+paramT.String())
+				"argument type mismatch: got "+argT.String()+", want "+param.Type.String())
 		}
 	}
+
+	// Required means neither defaulted nor optional. `param: T?` is optional
+	// even without `= none`, mirroring the struct-field rule in
+	// checkStructLit; without that every stub with a `T?` param would read
+	// as required.
+	//
+	// Skipped when an argument name was already rejected: a misspelling is
+	// almost always the missing one, so reporting both turns one typo into
+	// two errors. Fixing the name reveals a genuine omission on the next run,
+	// which is how progressive guidance is supposed to work.
+	var missing []string
+	for _, p := range params {
+		if p.HasDef || isOptional(p.Type) {
+			continue
+		}
+		if _, ok := bound[p.Name]; !ok {
+			missing = append(missing, p.Name)
+		}
+	}
+	if len(missing) > 0 && !sawUnknown {
+		c.errAt(call.SrcSpan, CodeTooFewArgs,
+			"missing required argument"+plural(len(missing))+": "+strings.Join(missing, ", "))
+	}
+}
+
+func findParam(params []*FieldDef, name string) *FieldDef {
+	for _, p := range params {
+		if p.Name == name {
+			return p
+		}
+	}
+	return nil
+}
+
+// paramNameList renders the accepted parameter names so the user can see
+// what they meant to type.
+func paramNameList(params []*FieldDef) string {
+	if len(params) == 0 {
+		return "this call takes no arguments"
+	}
+	names := make([]string, len(params))
+	for i, p := range params {
+		names[i] = p.Name
+	}
+	return "accepted: " + strings.Join(names, ", ")
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }
 
 // Struct/step literal checking

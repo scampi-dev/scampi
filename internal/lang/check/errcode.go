@@ -17,6 +17,8 @@ const (
 	CodeUnknownField       errs.Code = "lang.UnknownField"
 	CodeTooFewArgs         errs.Code = "lang.TooFewArgs"
 	CodeTooManyArgs        errs.Code = "lang.TooManyArgs"
+	CodeUnknownArg         errs.Code = "lang.UnknownArg"
+	CodeDuplicateArg       errs.Code = "lang.DuplicateArg"
 	CodeArgTypeMismatch    errs.Code = "lang.ArgTypeMismatch"
 	CodeReturnTypeMismatch errs.Code = "lang.ReturnTypeMismatch"
 	CodeLetTypeMismatch    errs.Code = "lang.LetTypeMismatch"

@@ -1,0 +1,7 @@
+module main
+
+import "std"
+
+// A typo in an argument name used to type-check cleanly and die at runtime
+// with `required environment variable "" is not set`, never mentioning nmae.
+let home = std.env(nmae = "HOME")

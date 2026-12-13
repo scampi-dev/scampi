@@ -1,0 +1,9 @@
+module main
+
+func greet(who: string, excited: bool = false) string {
+  return who
+}
+
+// One named optional arg used to satisfy a bare count of 1 required param,
+// so this type-checked and returned a silent none at runtime.
+let g = greet(excited = true)
