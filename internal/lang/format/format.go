@@ -203,7 +203,15 @@ func (p *printer) pubPrefix(public bool) {
 func (p *printer) letDecl(d *ast.LetDecl) {
 	p.writeIndent()
 	p.pubPrefix(d.Public)
-	p.write("let " + d.Name.Name + " = ")
+	p.write("let " + d.Name.Name)
+	// WARN: the annotation is optional but not decorative. Dropping it
+	// silently deleted the user's declared type and the static check it
+	// buys, turning `let xs: list[string] = []` into an untyped empty list.
+	if d.Type != nil {
+		p.write(": ")
+		p.typeExpr(d.Type)
+	}
+	p.write(" = ")
 	p.expr(d.Value)
 	p.newline()
 }
@@ -691,6 +699,9 @@ func (p *printer) mapLit(m *ast.MapLit) {
 	p.newline()
 	p.in()
 	for _, e := range m.Entries {
+		// Same reason as callExpr: without this a comment above an entry
+		// flushed below the closing brace instead.
+		p.emitCommentsBefore(e.Key.Span().Start)
 		p.writeIndent()
 		p.expr(e.Key)
 		p.write(": ")
@@ -698,6 +709,7 @@ func (p *printer) mapLit(m *ast.MapLit) {
 		p.write(",")
 		p.newline()
 	}
+	p.emitCommentsBefore(m.SrcSpan.End)
 	p.out()
 	p.writeIndent()
 	p.write("}")
@@ -775,6 +787,10 @@ func (p *printer) callExpr(c *ast.CallExpr) {
 	p.in()
 	maxArg := maxCallArgNameLen(c.Args)
 	for _, arg := range c.Args {
+		// Interleave comments the way structLit does. Without this the
+		// pending comments survive but flush at the next statement, so a
+		// comment above an argument reappeared below the closing paren.
+		p.emitCommentsBefore(arg.Value.Span().Start)
 		p.writeIndent()
 		if arg.Name != nil {
 			name := arg.Name.Name
@@ -785,6 +801,7 @@ func (p *printer) callExpr(c *ast.CallExpr) {
 		p.write(",")
 		p.newline()
 	}
+	p.emitCommentsBefore(c.SrcSpan.End)
 	p.out()
 	p.writeIndent()
 	p.write(")")

@@ -1,0 +1,32 @@
+module main
+
+import "std"
+import "std/posix"
+import "std/local"
+
+let host = local.target { name = "h" }
+
+// Comments inside multi-line calls and map literals must stay where the
+// author put them, not drift below the closing bracket.
+let env = std.env(
+  // which variable to read
+  name    = "HOME",
+  // fall back when unset
+  default = "/root",
+)
+
+let cfg = {
+  // alpha comes first
+  "a": 1,
+  // beta second
+  "b": 2,
+  // trailing note inside the map
+}
+
+std.deploy(name = "test", targets = [host]) {
+  posix.firewall {
+    // only SSH
+    port = 22
+    desc = "allow SSH"
+  }
+}

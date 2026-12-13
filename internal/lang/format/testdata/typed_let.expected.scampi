@@ -1,0 +1,22 @@
+module main
+
+import "std"
+import "std/posix"
+import "std/local"
+
+// Type annotations on let must survive formatting: dropping them deletes
+// the static check they buy.
+let name: string = "web"
+let port: int = 8080
+let tags: list[string] = ["a", "b"]
+let opts: map[string, string] = {"k": "v"}
+let maybe: string? = none
+let untyped = "no annotation here"
+
+pub let shared: string = "exported"
+
+let host = local.target { name = name }
+
+std.deploy(name = "test", targets = [host]) {
+  posix.firewall { port = port, desc = "allow" }
+}
