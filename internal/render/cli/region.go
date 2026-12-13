@@ -63,13 +63,20 @@ func (c *CLI) regionLines(f *inflight, frame int) []string {
 	// breaks CursorUp (it clamps at the top row), so scrolled-off lines can't be
 	// erased and every repaint would spam scrollback. Lane lines get cut, the
 	// footer always survives.
-	if maxLines := c.height - 1; c.height > 0 && len(lines) >= maxLines {
+	//
+	// WARN: budget the footer out of the allowance and floor at zero, not at
+	// one. A floor of one fights "the footer always survives": on a one-row
+	// terminal it kept a lane line, appended the footer anyway, and returned
+	// two lines for one row. The old arithmetic was worse still - maxLines
+	// went to -1 and lines[:max(-1, 1)] panicked on an empty slice.
+	if c.height > 0 {
+		budget := c.height - 1
 		if footer != "" {
-			maxLines--
+			budget--
 		}
-		lines = lines[:max(maxLines, 1)]
+		lines = lines[:min(max(budget, 0), len(lines))]
 	}
-	if footer != "" {
+	if footer != "" && c.height != 1 {
 		lines = append(lines, footer)
 	}
 	return lines

@@ -7,6 +7,9 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/mattn/go-runewidth"
 
 	"scampi.dev/scampi/internal/diagnostic"
 	"scampi.dev/scampi/internal/diagnostic/event"
@@ -148,7 +151,10 @@ func (f *formatter) loadSnippet(src *spec.Span) snippet {
 	text, ok := f.store.Line(src.Filename, src.StartLine)
 	endCol := src.EndCol
 	if src.StartLine < src.EndLine {
-		endCol = len(text) + 1
+		// WARN: rune count, not len(). Span columns are 1-based rune
+		// offsets, so a byte length overshoots the underline on any line
+		// holding multi-byte runes.
+		endCol = utf8.RuneCountInString(text) + 1
 	}
 	return snippet{
 		filename: src.Filename,
@@ -173,7 +179,10 @@ func (f *formatter) renderSnippetBody(w io.Writer, v snippet) {
 	pad := strings.Repeat(" ", len(lineNo))
 
 	_, _ = fmt.Fprintf(w, "  %s %s\n", pad, gutter)
-	_, _ = fmt.Fprintf(w, "  %s%s%s %s %s\n", colSnippetGutter, lineNo, ansi.Reset, gutter, v.text)
+	// WARN: through fmtMsg, not a raw %s of the color constant. Writing the
+	// escape directly ignores useColor, so piped output and --color=never
+	// both got literal escape bytes in the line-number gutter.
+	_, _ = fmt.Fprintf(w, "  %s %s %s\n", f.fmtMsg(colSnippetGutter, lineNo), gutter, v.text)
 
 	if v.startCol > 0 {
 		_, _ = fmt.Fprintf(w, "  %s %s %s", pad, gutter, caretPadding(v.text, v.startCol))
@@ -181,6 +190,12 @@ func (f *formatter) renderSnippetBody(w io.Writer, v snippet) {
 	}
 }
 
+// caretPadding builds the run of whitespace that lines a caret up under
+// column col of line.
+//
+// WARN: pads by display width, not one space per rune. A wide rune (CJK,
+// emoji) occupies two cells, so one space per rune puts the caret short of
+// its target by one cell for every wide rune before it.
 func caretPadding(line string, col int) string {
 	if col <= 1 {
 		return ""
@@ -195,7 +210,7 @@ func caretPadding(line string, col int) string {
 		case '\t':
 			b.WriteRune('\t')
 		default:
-			b.WriteRune(' ')
+			b.WriteString(strings.Repeat(" ", max(runewidth.RuneWidth(r), 1)))
 		}
 		i++
 	}

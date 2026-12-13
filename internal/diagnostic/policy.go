@@ -6,16 +6,20 @@ import (
 	"sync"
 
 	"scampi.dev/scampi/internal/diagnostic/event"
-	"scampi.dev/scampi/internal/signal"
 )
 
 // Policy is consumed by NewEmitter to shape how diagnostics surface.
 // WarningsAsErrors promotes warning-severity diagnostics to errors.
-// Verbosity is forwarded to render consumers; it does not gate the
-// emit pipeline itself.
+//
+// NOTE: no verbosity here. Render consumers take it from cli.Options; a
+// Verbosity field lived here unread, with a comment claiming it was
+// forwarded, which it was not.
+//
+// Nothing sets WarningsAsErrors true yet - there is no flag for it - so the
+// remap in Emit is exercised only by tests. Kept because the behavior is
+// implemented and correct; adding the flag is a separate decision.
 type Policy struct {
 	WarningsAsErrors bool
-	Verbosity        signal.Verbosity
 }
 
 // Emitter is the producer side of the diagnostic pipeline and the system's

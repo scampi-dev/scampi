@@ -289,14 +289,12 @@ func withStreamDisplayer(
 	}
 }
 
-// cliPolicy returns the standard diagnostic policy for CLI commands:
-// caller verbosity, dedup enabled, no warnings-as-errors. Special
-// cases (inspect's --diff suppressing plan output) mutate the
-// returned value before passing it to diagnostic.NewEmitter.
-func cliPolicy(opts globalOpts) diagnostic.Policy {
-	return diagnostic.Policy{
-		Verbosity: opts.verbosity,
-	}
+// cliPolicy returns the standard diagnostic policy for CLI commands.
+// Verbosity is not part of it: render consumers read that from
+// cli.Options. Special cases (inspect's --diff suppressing plan output)
+// mutate the returned value before passing it to diagnostic.NewEmitter.
+func cliPolicy(_ globalOpts) diagnostic.Policy {
+	return diagnostic.Policy{}
 }
 
 // Resolve options

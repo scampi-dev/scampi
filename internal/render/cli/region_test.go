@@ -87,6 +87,42 @@ func Test_RegionLines_KeepsFooterUnderHeightCap(t *testing.T) {
 	}
 }
 
+// A one-row terminal makes maxLines 0, the footer decrements it to -1, and
+// slicing an empty slice to [:1] panics. A one-row tmux pane is enough to
+// hit it.
+func Test_RegionLines_SurvivesSingleRowTerminal(t *testing.T) {
+	for _, height := range []int{1, 2, 3} {
+		c := New(Options{Stdout: &bytes.Buffer{}, ForceASCII: true}, nil)
+		c.isTTY = true
+		c.width = 200
+		c.height = height
+
+		f := newInflight()
+		ref := sref(0, "web", 0)
+		ref.Deploy.RunTotalSteps = 8
+		f.begin(ref, time.Unix(0, 0))
+
+		lines := c.regionLines(f, 0)
+		if len(lines) > height-1 {
+			t.Errorf("height %d: region has %d lines, over the %d-row budget\n%s",
+				height, len(lines), height-1, strings.Join(lines, "\n"))
+		}
+	}
+}
+
+// The same floor with nothing running at all: the footer is the only line,
+// and the cap must not try to trim a slice that has no lane lines in it.
+func Test_RegionLines_SurvivesSingleRowWhenIdle(t *testing.T) {
+	c := New(Options{Stdout: &bytes.Buffer{}, ForceASCII: true}, nil)
+	c.isTTY = true
+	c.width = 200
+	c.height = 1
+
+	if lines := c.regionLines(newInflight(), 0); len(lines) != 0 {
+		t.Errorf("idle region on a one-row terminal: got %v, want none", lines)
+	}
+}
+
 // Test_LiveRegion_MatchesGolden pins one rendered live-region frame: spinner, padded
 // deploy tags (aligned [N] indexes across lanes of differing name width),
 // elapsed under a frozen clock, and the per-lane cap collapsing the overflow
