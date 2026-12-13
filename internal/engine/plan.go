@@ -203,10 +203,9 @@ func plan(
 ) (spec.Plan, StepDeps, *hookPlan, error) {
 	deployID := spec.DeployID(cfg.DeployName)
 
-	steps, declaredIdx, onChange, causes, impacts := planSteps(cfg.Steps, ctx, tgtCaps)
-	hookSteps, hookCauses, hookImpacts := planHooks(cfg.Hooks, ctx, tgtCaps)
+	steps, declaredIdx, onChange, causes := planSteps(cfg.Steps, ctx, tgtCaps)
+	hookSteps, hookCauses := planHooks(cfg.Hooks, ctx, tgtCaps)
 	causes = append(causes, hookCauses...)
-	impacts = append(impacts, hookImpacts...)
 
 	p := spec.Plan{
 		Deploy: spec.Deploy{
@@ -217,10 +216,11 @@ func plan(
 	}
 	hp := &hookPlan{steps: hookSteps, onChange: onChange}
 
-	for _, impact := range impacts {
-		if impact.ShouldAbort() {
-			return spec.Plan{}, nil, nil, AbortError{Causes: causes}
-		}
+	// causes holds one entry per step that planning dropped. A config with a
+	// step that cannot be planned cannot be executed as written, so the run
+	// aborts rather than applying the remainder and reporting converged.
+	if len(causes) > 0 {
+		return spec.Plan{}, nil, nil, AbortError{Causes: causes}
 	}
 
 	if err := validateHooks(ctx, cfg, hp); err != nil {
@@ -268,20 +268,19 @@ func planSteps(
 	declared []spec.DeclaredStep,
 	ctx diagnostic.Ctx,
 	tgtCaps capability.Capability,
-) ([]spec.Step, []int, map[int][]string, []error, []diagnostic.Impact) {
+) ([]spec.Step, []int, map[int][]string, []error) {
 	var steps []spec.Step
 	// Planning drops steps that fail, so steps[k] no longer lines up with
 	// declared[k]. declaredIdx[k] recovers the originating DeclaredStep.
 	var declaredIdx []int
 	onChange := make(map[int][]string)
 	var causes []error
-	var impacts []diagnostic.Impact
 
 	for i, decl := range declared {
 		planned, err := planOneStep(decl, i, tgtCaps)
 		if err != nil {
+			err = planDiagnosable(err, i, decl)
 			impact, _ := emitPlanDiagnostic(ctx, i, decl.Type.Kind(), decl.Desc, err)
-			impacts = append(impacts, impact)
 			if planned == nil || impact.ShouldAbort() {
 				causes = append(causes, err)
 				continue
@@ -297,17 +296,16 @@ func planSteps(
 		}
 	}
 
-	return steps, declaredIdx, onChange, causes, impacts
+	return steps, declaredIdx, onChange, causes
 }
 
 func planHooks(
 	hooks map[string][]spec.DeclaredStep,
 	ctx diagnostic.Ctx,
 	tgtCaps capability.Capability,
-) (map[string][]spec.Step, []error, []diagnostic.Impact) {
+) (map[string][]spec.Step, []error) {
 	planned := make(map[string][]spec.Step)
 	var causes []error
-	var impacts []diagnostic.Impact
 
 	for id, declared := range hooks {
 		var hookSteps []spec.Step
@@ -315,8 +313,8 @@ func planHooks(
 		for _, decl := range declared {
 			step, err := planOneStep(decl, -1, tgtCaps)
 			if err != nil {
-				impact, _ := emitPlanDiagnostic(ctx, -1, decl.Type.Kind(), decl.Desc, err)
-				impacts = append(impacts, impact)
+				err = planDiagnosable(err, -1, decl)
+				emitPlanDiagnostic(ctx, -1, decl.Type.Kind(), decl.Desc, err)
 				causes = append(causes, err)
 				hookFailed = true
 				break
@@ -328,7 +326,7 @@ func planHooks(
 		}
 	}
 
-	return planned, causes, impacts
+	return planned, causes
 }
 
 // validateHooks checks that all on_change references point to defined hooks
