@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"scampi.dev/scampi/internal/diagnostic/result"
+	"scampi.dev/scampi/internal/secret"
 	"scampi.dev/scampi/internal/signal"
 	"scampi.dev/scampi/internal/spec"
 )
@@ -125,5 +126,54 @@ func compareGolden(t *testing.T, path, got string) {
 	}
 	if got != string(want) {
 		t.Errorf("golden mismatch for %s; run SCAMPI_UPDATE=1 to update.\n--- got ---\n%s", path, got)
+	}
+}
+
+// Secret redaction in the plan path
+// -----------------------------------------------------------------------------
+
+// The op detail column is middle-elided by layout.Fit before the central
+// redact in commitRenderEvents runs, and the redactor matches exact
+// substrings. So a secret cut by the ellipsis stopped matching and both
+// halves printed in clear.
+func Test_Plan_RedactsSecretsBeforeEliding(t *testing.T) {
+	const password = "sup3rsecretpassword"
+
+	red := secret.NewRedactor()
+	red.Add(password)
+
+	fixture := result.PlanDetail{
+		DeployID:   "web",
+		TargetName: "production",
+		Steps: []result.PlannedStep{
+			{
+				Index: 0, Kind: "run", Desc: "configure",
+				Ops: []result.PlannedOp{
+					op(0, "step.run", "sh -c curl -H 'Auth: "+password+"' https://api.example.com/v1/configure"),
+				},
+			},
+		},
+	}
+
+	// Narrow enough that the detail elides through the middle of the
+	// secret, which is the whole point.
+	for _, width := range []int{200, 70, 60, 52, 46} {
+		f := newFormatter(fancyGlyphs, false, nil, red)
+		pr := newPlanRenderer(fancyGlyphs, width, signal.VV, f)
+
+		var b strings.Builder
+		for _, e := range pr.renderPlan(fixture) {
+			b.WriteString(e.line + "\n")
+		}
+		out := b.String()
+
+		// Any run of 4+ characters from the password surviving is a leak:
+		// 4 is the redactor's own minRedactLen floor.
+		for i := 0; i+4 <= len(password); i++ {
+			if frag := password[i : i+4]; strings.Contains(out, frag) {
+				t.Errorf("width %d leaked %q from the secret:\n%s", width, frag, out)
+				break
+			}
+		}
 	}
 }

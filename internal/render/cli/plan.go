@@ -212,6 +212,12 @@ func (p *planRenderer) collectOpTreeLines(
 	}
 	if v >= signal.VV && op.Description != nil {
 		if text, ok := template.Render(*op.Description); ok {
+			// WARN: redact here, not at the central choke point. This column
+			// is middle-elided by layout.Fit before commitRenderEvents runs,
+			// and the redactor matches exact substrings - so a secret cut by
+			// the ellipsis stops matching and both surviving halves print in
+			// clear.
+			text = p.fmt.redact(text)
 			ln.detail = &layout.Col{Text: " (" + text + ")", Style: p.style(colOpDesc), Elide: layout.Middle, Order: 3}
 		}
 	}
