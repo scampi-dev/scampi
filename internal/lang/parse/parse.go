@@ -187,6 +187,13 @@ func (p *Parser) docCommentBefore(pos uint32) string {
 		if !strings.HasPrefix(trimmed, "//") {
 			break
 		}
+		// WARN: confirm the lexer actually scanned a comment here. This walk
+		// reads raw bytes, so a backtick string whose last line happens to
+		// start with "//" looked exactly like a doc comment and got
+		// harvested as one, surfacing as wrong Help text on a diagnostic.
+		if !p.isCommentAt(uint32(prevStart + (len(line) - len(trimmed)))) {
+			break
+		}
 		// Strip the `//` (and a single following space, by convention).
 		content := strings.TrimPrefix(trimmed, "//")
 		content = strings.TrimPrefix(content, " ")
@@ -195,4 +202,19 @@ func (p *Parser) docCommentBefore(pos uint32) string {
 		cursor = prevStart
 	}
 	return strings.Join(lines, "\n")
+}
+
+// isCommentAt reports whether the lexer recorded a comment starting at
+// off. The lexer has necessarily scanned every comment before the
+// declaration being parsed, so the set is complete for this lookup.
+func (p *Parser) isCommentAt(off uint32) bool {
+	for _, c := range p.lex.Comments() {
+		if c.Start == off {
+			return true
+		}
+		if c.Start > off {
+			break // comments are recorded in source order
+		}
+	}
+	return false
 }

@@ -3,6 +3,7 @@
 package parse
 
 import (
+	"strings"
 	"testing"
 
 	"scampi.dev/scampi/internal/lang/ast"
@@ -810,5 +811,108 @@ decl create_user(u: User) Step {
 	}
 	if len(f.Decls) != 3 {
 		t.Errorf("expected 3 decls, got %d", len(f.Decls))
+	}
+}
+
+// Error recovery
+// -----------------------------------------------------------------------------
+
+// parseErrs parses src and returns the parser errors, tolerating them
+// instead of failing like parseFile does.
+func parseErrs(t *testing.T, src string) []Error {
+	t.Helper()
+	l := lex.New("test.scampi", []byte(src))
+	p := New(l)
+	p.Parse()
+	return p.Errors()
+}
+
+// parseIfStmt returns nil when its condition fails to parse, and the
+// else-if branch dereferenced that without a check. A trailing `else if` is
+// a plausible mid-edit state, and it crashed into the BUG banner instead of
+// producing a syntax diagnostic.
+func Test_ParseIfStmt_ReportsDanglingElseIf(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+	}{
+		{"bare else if at eof", "module main\n\nif true { } else if\n"},
+		{"else if then assign", "module main\n\nif true { } else if = 1\n"},
+		{"else if then comma", "module main\n\nif true { } else if ,\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// A panic here is the regression: the parser must report, not crash.
+			errs := parseErrs(t, tt.src)
+			if len(errs) == 0 {
+				t.Fatal("expected a syntax error")
+			}
+		})
+	}
+}
+
+// An empty interpolation used to yield three errors, all leaking internal
+// token-kind names, because parsePrimary consumed the RInterp and desynced
+// the parser from the lexer's string state machine.
+func Test_ParseInterpString_ReportsEmptyInterpolationOnce(t *testing.T) {
+	errs := parseErrs(t, `module main`+"\n\nlet x = \"${}\"\n")
+
+	if len(errs) != 1 {
+		t.Fatalf("expected exactly 1 error, got %d: %v", len(errs), errs)
+	}
+	if !strings.Contains(errs[0].Msg, "empty interpolation") {
+		t.Errorf("message should say what to write, got %q", errs[0].Msg)
+	}
+	for _, e := range errs {
+		for _, leak := range []string{"RInterp", "StringEnd", "StringCont"} {
+			if strings.Contains(e.Msg, leak) {
+				t.Errorf("message leaks the internal token kind %q: %q", leak, e.Msg)
+			}
+		}
+	}
+}
+
+// Doc comments
+// -----------------------------------------------------------------------------
+
+// docCommentBefore walks raw source bytes, so a multi-line string whose
+// last line starts with "//" looked exactly like a doc comment and was
+// harvested as one, surfacing as wrong Help text on attribute diagnostics.
+func Test_DocCommentBefore_IgnoresStringLiteralContent(t *testing.T) {
+	src := "module main\n\nlet a = `\n// fake doc\n`\ntype @x {}\n"
+
+	f := parseFile(t, src)
+
+	for _, d := range f.Decls {
+		atd, ok := d.(*ast.AttrTypeDecl)
+		if !ok {
+			continue
+		}
+		if atd.Doc != "" {
+			t.Errorf("string content harvested as a doc comment: %q", atd.Doc)
+		}
+	}
+}
+
+// The real thing must still work, or the guard above is just a deletion.
+func Test_DocCommentBefore_KeepsRealDocComment(t *testing.T) {
+	src := "module main\n\n// a real doc comment\ntype @x {}\n"
+
+	f := parseFile(t, src)
+
+	var found bool
+	for _, d := range f.Decls {
+		atd, ok := d.(*ast.AttrTypeDecl)
+		if !ok {
+			continue
+		}
+		found = true
+		if atd.Doc != "a real doc comment" {
+			t.Errorf("doc: got %q, want %q", atd.Doc, "a real doc comment")
+		}
+	}
+	if !found {
+		t.Fatal("no AttrTypeDecl parsed")
 	}
 }

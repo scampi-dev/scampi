@@ -364,6 +364,20 @@ func (p *Parser) parsePrimary() ast.Expr {
 	case token.If:
 		return p.parseIfExpr()
 	}
+	// WARN: do not advance past the string machinery. These tokens belong to
+	// the lexer's string state machine, so consuming one desyncs the parser
+	// from it and every remaining token in the literal produces another
+	// error - `"${}"` used to yield three, all naming internal token kinds.
+	// Leaving the token in place lets parseInterpString resync on it.
+	if isStringMachinery(tok.Kind) {
+		p.errAt(
+			token.Span{Start: tok.Pos, End: tok.End},
+			CodeExpectedExpr,
+			"empty interpolation: write ${expr} or remove it",
+		)
+		return nil
+	}
+
 	p.errAt(
 		token.Span{Start: tok.Pos, End: tok.End},
 		CodeExpectedExpr,
@@ -371,6 +385,18 @@ func (p *Parser) parsePrimary() ast.Expr {
 	)
 	p.advance()
 	return nil
+}
+
+// isStringMachinery reports whether kind is one of the lexer's
+// string-assembly tokens, which only parseInterpString may consume.
+func isStringMachinery(kind token.Kind) bool {
+	switch kind {
+	case token.RInterp,
+		token.StringCont, token.StringEnd,
+		token.StringMultiCont, token.StringMultiEnd:
+		return true
+	}
+	return false
 }
 
 // parseInterpString assembles an interpolated string literal from

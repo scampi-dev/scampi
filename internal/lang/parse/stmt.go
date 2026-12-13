@@ -142,11 +142,18 @@ func (p *Parser) parseIfStmt() *ast.IfStmt {
 		// "else if" chains: rewrite as nested if inside an Else block.
 		if p.cur.Kind == token.If {
 			inner := p.parseIfStmt()
-			elseB = &ast.Block{
-				Stmts:   []ast.Stmt{inner},
-				SrcSpan: inner.Span(),
+			// WARN: parseIfStmt returns nil whenever its condition fails to
+			// parse, so a trailing `else if` - a plausible mid-edit state -
+			// used to nil-deref here and surface as "This is a BUG in
+			// scampi" with a stack trace instead of a syntax diagnostic.
+			// The condition error is already recorded; leave Else unset.
+			if inner != nil {
+				elseB = &ast.Block{
+					Stmts:   []ast.Stmt{inner},
+					SrcSpan: inner.Span(),
+				}
+				endTok.End = inner.Span().End
 			}
-			endTok.End = inner.Span().End
 		} else {
 			p.expect(token.LBrace, "else body")
 			elseB = p.parseBlock()
