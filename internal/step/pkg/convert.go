@@ -10,19 +10,20 @@ import (
 	"strings"
 
 	"scampi.dev/scampi/internal/lang/eval"
+	"scampi.dev/scampi/internal/linker"
 	"scampi.dev/scampi/internal/spec"
 )
 
 // Converters returns the type converters owned by the pkg step.
-func Converters() spec.ConverterMap {
-	return spec.ConverterMap{
+func Converters() linker.ConverterMap {
+	return linker.ConverterMap{
 		reflect.TypeFor[spec.PkgSourceRef](): ConvertPkgSourceRef,
 	}
 }
 
 // ConvertPkgSourceRef converts a StructVal produced by pkg_system,
 // pkg_apt_repo, or pkg_dnf_repo into a spec.PkgSourceRef.
-func ConvertPkgSourceRef(typeName string, fields map[string]eval.Value, _ spec.ConvertContext) (any, error) {
+func ConvertPkgSourceRef(typeName string, fields map[string]eval.Value, _ linker.ConvertContext) (any, error) {
 	ref := spec.PkgSourceRef{}
 	switch typeName {
 	case "pkg_system":

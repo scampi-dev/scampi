@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-package spec
+package linker
 
 import (
 	"context"
@@ -20,8 +20,8 @@ type TypeConverter func(
 	ctx ConvertContext,
 ) (any, error)
 
-// ConvertContext exposes linker internals to type converters without
-// leaking the linker's own types.
+// ConvertContext exposes what a converter needs of the link in progress
+// without leaking the linker's own types.
 type ConvertContext struct {
 	CfgPath string
 	Src     controller.Controller

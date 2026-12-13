@@ -5,17 +5,18 @@ package testkit
 import (
 	"reflect"
 
+	"scampi.dev/scampi/internal/linker"
 	"scampi.dev/scampi/internal/spec"
 )
 
-// BaseRegistry is the lookup surface the test runner needs from a
-// base engine registry. Exactly the shape of linker.Registry -
-// duplicated here so testkit doesn't have to import the linker
-// package (testkit lives below linker in the dependency stack).
+// BaseRegistry is the lookup surface the test runner needs from a base engine
+// registry. Exactly the shape of linker.Registry, restated here rather than
+// aliased so a change to the linker's own requirements surfaces as a compile
+// error in testkit instead of silently widening it.
 type BaseRegistry interface {
 	StepKind(kind string) (spec.StepKind, bool)
 	TargetKind(kind string) (spec.TargetKind, bool)
-	ConverterFor(reflect.Type) (spec.TypeConverter, bool)
+	ConverterFor(reflect.Type) (linker.TypeConverter, bool)
 }
 
 // EngineRegistry wraps a BaseRegistry and overlays the two test
@@ -45,7 +46,7 @@ func (r *EngineRegistry) StepKind(kind string) (spec.StepKind, bool) {
 }
 
 // ConverterFor delegates to the base registry.
-func (r *EngineRegistry) ConverterFor(t reflect.Type) (spec.TypeConverter, bool) {
+func (r *EngineRegistry) ConverterFor(t reflect.Type) (linker.TypeConverter, bool) {
 	return r.base.ConverterFor(t)
 }
 

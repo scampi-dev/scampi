@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"scampi.dev/scampi/internal/linker"
 	"scampi.dev/scampi/internal/spec"
 )
 
@@ -30,7 +31,7 @@ func (s *stubBase) TargetKind(kind string) (spec.TargetKind, bool) {
 	return nil, false
 }
 
-func (s *stubBase) ConverterFor(reflect.Type) (spec.TypeConverter, bool) {
+func (s *stubBase) ConverterFor(reflect.Type) (linker.TypeConverter, bool) {
 	return nil, false
 }
 

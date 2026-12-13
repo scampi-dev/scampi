@@ -22,7 +22,7 @@ import (
 type Registry interface {
 	StepKind(kind string) (spec.StepKind, bool)
 	TargetKind(kind string) (spec.TargetKind, bool)
-	ConverterFor(reflect.Type) (spec.TypeConverter, bool)
+	ConverterFor(reflect.Type) (TypeConverter, bool)
 }
 
 // LinkOption configures the linker.
@@ -33,7 +33,7 @@ type linkConfig struct {
 	cfgPath      string
 	ctl          controller.Controller
 	source       []byte
-	converterFor func(reflect.Type) (spec.TypeConverter, bool)
+	converterFor func(reflect.Type) (TypeConverter, bool)
 }
 
 // WithSourceResolver enables source resolution (inline caching,

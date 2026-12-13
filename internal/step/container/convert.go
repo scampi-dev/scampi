@@ -7,13 +7,13 @@ import (
 	"time"
 
 	"scampi.dev/scampi/internal/lang/eval"
-	"scampi.dev/scampi/internal/spec"
+	"scampi.dev/scampi/internal/linker"
 	"scampi.dev/scampi/internal/target"
 )
 
 // Converters returns the type converters owned by the container step.
-func Converters() spec.ConverterMap {
-	return spec.ConverterMap{
+func Converters() linker.ConverterMap {
+	return linker.ConverterMap{
 		reflect.TypeFor[*target.Healthcheck](): ConvertHealthcheck,
 	}
 }
@@ -22,7 +22,7 @@ func Converters() spec.ConverterMap {
 // into a *target.Healthcheck. Defaults (interval/timeout/retries) are
 // declared on the stub type and arrive materialized; an unparseable
 // duration is an error, never silently dropped.
-func ConvertHealthcheck(_ string, fields map[string]eval.Value, _ spec.ConvertContext) (any, error) {
+func ConvertHealthcheck(_ string, fields map[string]eval.Value, _ linker.ConvertContext) (any, error) {
 	hc := &target.Healthcheck{}
 	if c, ok := fields["cmd"].(*eval.StringVal); ok {
 		hc.Cmd = c.V

@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 
+	"scampi.dev/scampi/internal/linker"
 	"scampi.dev/scampi/internal/spec"
 	"scampi.dev/scampi/internal/step/container"
 	"scampi.dev/scampi/internal/step/copy"
@@ -31,7 +32,7 @@ import (
 type Registry struct {
 	stepTypes   map[string]spec.StepKind
 	targetTypes map[string]spec.TargetKind
-	converters  map[reflect.Type]spec.TypeConverter
+	converters  map[reflect.Type]linker.TypeConverter
 }
 
 func NewRegistry() *Registry {
@@ -61,7 +62,7 @@ func NewRegistry() *Registry {
 	r := &Registry{
 		stepTypes:   make(map[string]spec.StepKind),
 		targetTypes: make(map[string]spec.TargetKind),
-		converters:  make(map[reflect.Type]spec.TypeConverter),
+		converters:  make(map[reflect.Type]linker.TypeConverter),
 	}
 	for _, st := range stepTypes {
 		r.stepTypes[st.Kind()] = st
@@ -71,7 +72,7 @@ func NewRegistry() *Registry {
 	}
 
 	// Register type converters from owning packages.
-	for _, cm := range []spec.ConverterMap{
+	for _, cm := range []linker.ConverterMap{
 		sharedop.Converters(),
 		pkg.Converters(),
 		container.Converters(),
@@ -104,7 +105,7 @@ func (r *Registry) StepKinds() []spec.StepKind {
 	return stepTypes
 }
 
-func (r *Registry) ConverterFor(t reflect.Type) (spec.TypeConverter, bool) {
+func (r *Registry) ConverterFor(t reflect.Type) (linker.TypeConverter, bool) {
 	c, ok := r.converters[t]
 	return c, ok
 }

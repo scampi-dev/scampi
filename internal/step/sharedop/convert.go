@@ -9,19 +9,20 @@ import (
 	"reflect"
 
 	"scampi.dev/scampi/internal/lang/eval"
+	"scampi.dev/scampi/internal/linker"
 	"scampi.dev/scampi/internal/spec"
 )
 
 // Converters returns the type converters owned by sharedop.
-func Converters() spec.ConverterMap {
-	return spec.ConverterMap{
+func Converters() linker.ConverterMap {
+	return linker.ConverterMap{
 		reflect.TypeFor[spec.SourceRef](): ConvertSourceRef,
 	}
 }
 
 // ConvertSourceRef converts a StructVal produced by source_local,
 // source_inline, or source_remote into a spec.SourceRef.
-func ConvertSourceRef(typeName string, fields map[string]eval.Value, ctx spec.ConvertContext) (any, error) {
+func ConvertSourceRef(typeName string, fields map[string]eval.Value, ctx linker.ConvertContext) (any, error) {
 	ref := spec.SourceRef{}
 	switch typeName {
 	case "source_local":

@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"scampi.dev/scampi/internal/lang/eval"
-	"scampi.dev/scampi/internal/spec"
 	"scampi.dev/scampi/internal/target"
 )
 
@@ -157,7 +156,7 @@ func setStructVal(dst reflect.Value, sv *eval.StructVal, lc *linkConfig) error {
 	// Check registered type converters first.
 	if lc.converterFor != nil {
 		if converter, ok := lc.converterFor(dstType); ok {
-			cc := spec.ConvertContext{
+			cc := ConvertContext{
 				CfgPath: lc.cfgPath,
 				Src:     lc.ctl,
 				Ctx:     lc.ctx,
