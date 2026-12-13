@@ -26,9 +26,12 @@ parse_args() {
   done
 }
 
-REPO="scampi-dev/scampi"
-API="https://api.github.com/repos/${REPO}"
-DL="https://github.com/${REPO}/releases/download"
+# Overridable so the installer can be pointed at a test server or a mirror.
+# Anyone able to set these can already run arbitrary code in this shell, so
+# they are not a privilege boundary; checksum and signature checks still run.
+REPO="${SCAMPI_INSTALL_REPO:-scampi-dev/scampi}"
+API="${SCAMPI_INSTALL_API:-https://api.github.com/repos/${REPO}}"
+DL="${SCAMPI_INSTALL_DL:-https://github.com/${REPO}/releases/download}"
 
 # Release signing key — embedded so verification works offline.
 # To rotate: regenerate the keypair, push a new install.sh with the new
@@ -110,13 +113,20 @@ detect_platform() {
   info "platform: ${OS}/${ARCH}"
 }
 
+# WARN: the API pretty-prints, so "tag_name" is followed by ': ', not ':'.
+# A pattern without the whitespace class matches nothing and the installer
+# dies with "could not determine latest version".
+TAG_RE='"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"'
+
 fetch_version() {
+  # /releases/latest 404s while every release is a prerelease; the list
+  # endpoint still returns them, newest first.
   VERSION=$(curl -fsSL "${API}/releases/latest" 2>/dev/null |
-    grep -o '"tag_name":"[^"]*"' | head -1 | cut -d'"' -f4)
+    grep -o "${TAG_RE}" | head -1 | cut -d'"' -f4)
 
   if [ -z "${VERSION}" ]; then
     VERSION=$(curl -fsSL "${API}/releases?per_page=1" |
-      grep -o '"tag_name":"[^"]*"' | head -1 | cut -d'"' -f4)
+      grep -o "${TAG_RE}" | head -1 | cut -d'"' -f4)
   fi
 
   if [ -z "${VERSION}" ]; then
