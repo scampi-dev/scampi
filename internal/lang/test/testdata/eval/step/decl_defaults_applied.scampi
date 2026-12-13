@@ -1,0 +1,25 @@
+module main
+
+import "std"
+import "std/posix"
+import "std/local"
+
+// A same-file decl's declared defaults must materialize for omitted
+// fields, exactly as they do for an imported module's decl. Omitting
+// `perm` used to error "cannot access .perm" inside the decl body.
+decl managed_file(path: string, perm: string = "0644") std.Step {
+  return posix.copy {
+    dest  = self.path
+    src   = posix.source_inline { content = "x\n" }
+    perm  = self.perm
+    owner = "root"
+    group = "root"
+  }
+}
+
+let host = local.target { name = "local" }
+
+std.deploy(name = "files", targets = [host]) {
+  managed_file { path = "/etc/a.conf" }
+  managed_file { path = "/etc/b.conf", perm = "0600" }
+}

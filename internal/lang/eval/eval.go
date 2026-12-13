@@ -447,11 +447,7 @@ func (ev *Evaluator) registerSiblingModules() {
 				})
 			case *ast.DeclDecl:
 				if d.Body != nil {
-					ev.env.set(d.Name.Parts[0].Name, &FuncVal{
-						Name:  d.Name.Parts[0].Name,
-						body:  d,
-						scope: ev.env,
-					})
+					ev.env.set(d.Name.Parts[0].Name, ev.declFuncVal(d, ""))
 				}
 			case *ast.TypeDecl:
 				ev.registerTypeDefaults(d.Name.Name, d.Fields)
@@ -693,16 +689,46 @@ func (ev *Evaluator) evalDecl(d ast.Decl) {
 		})
 	case *ast.DeclDecl:
 		if d.Body != nil {
-			ev.env.set(d.Name.Parts[0].Name, &FuncVal{
-				Name:  d.Name.Parts[0].Name,
-				body:  d,
-				scope: ev.env,
-			})
+			ev.env.set(d.Name.Parts[0].Name, ev.declFuncVal(d, ""))
 		}
 	case *ast.TypeDecl:
 		ev.registerTypeDefaults(d.Name.Name, d.Fields)
 	case *ast.EnumDecl:
 		// Enum declarations don't produce runtime values.
+	}
+}
+
+// declFuncVal builds the FuncVal for a decl with a body. modPrefix is the
+// owning module name for a sibling module, empty for the entry file.
+//
+// WARN: Params and Defaults must be populated. callFunc binds parameters
+// from them, so a FuncVal without them saw no declared defaults, and
+// `greet {}` on a decl with `msg: string = "hi"` errored "cannot access
+// .msg" pointing inside the decl body rather than at the call site.
+func (ev *Evaluator) declFuncVal(d *ast.DeclDecl, modPrefix string) *FuncVal {
+	name := d.Name.Parts[0].Name
+	var params []string
+	var defaults []any
+	for _, p := range d.Params {
+		params = append(params, p.Name.Name)
+		defaults = append(defaults, p.Default)
+	}
+	retName := ""
+	if d.Ret != nil {
+		retName = typeExprName(d.Ret)
+	}
+	qualName := name
+	if modPrefix != "" {
+		qualName = modPrefix + "." + name
+	}
+	return &FuncVal{
+		Name:     name,
+		QualName: qualName,
+		Params:   params,
+		Defaults: defaults,
+		RetType:  retName,
+		body:     d,
+		scope:    ev.env,
 	}
 }
 
@@ -1487,8 +1513,22 @@ func (ev *Evaluator) callFunc(fv *FuncVal, positional []Value, kwargs map[string
 		}
 	}
 
-	body, ok := fv.body.(*ast.Block)
-	if !ok {
+	// A func body is a plain Block; a decl body additionally binds `self`.
+	// Both share the parameter binding and return handling below, so
+	// defaults, let-binding and emission behave the same whether a decl
+	// came from this file or an imported module.
+	var body *ast.Block
+	var declParams []*ast.Field
+	switch b := fv.body.(type) {
+	case *ast.Block:
+		body = b
+	case *ast.DeclDecl:
+		if b.Body == nil {
+			return &NoneVal{}
+		}
+		body = b.Body
+		declParams = b.Params
+	default:
 		return &NoneVal{}
 	}
 	parent, _ := fv.scope.(*envScope)
@@ -1526,6 +1566,17 @@ func (ev *Evaluator) callFunc(fv *FuncVal, positional []Value, kwargs map[string
 			child.set(name, &NoneVal{})
 		}
 	}
+	// `self` is built from the bound values, so it carries declared
+	// defaults rather than only what the call site passed.
+	if declParams != nil {
+		selfFields := make(map[string]Value, len(declParams))
+		for _, p := range declParams {
+			if v, ok := child.get(p.Name.Name); ok {
+				selfFields[p.Name.Name] = v
+			}
+		}
+		child.set("self", &StructVal{TypeName: "self", Fields: selfFields})
+	}
 	ev.returnVal = nil
 	for _, s := range body.Stmts {
 		ev.evalStmt(s)
@@ -1557,8 +1608,12 @@ func (ev *Evaluator) evalStructLit(lit *ast.StructLit) Value {
 	// User-defined decl with body: expand with self bound.
 	// Try the leaf name first (same-module decls), then the
 	// qualified name (imported module decls like adguard.dns_rewrite).
+	// Same-file decls go through callFunc exactly like imported ones, so
+	// defaults apply and the produced value is returned rather than
+	// emitted here. The caller decides: ExprStmt emits via evalStmt,
+	// LetStmt binds without emitting so the value can be re-emitted later.
 	if fv, ok := ev.lookupStep(typeName); ok {
-		return ev.expandUserStep(fv, fields)
+		return ev.callFunc(fv, nil, fields, lit.Span())
 	}
 	if qualName != typeName {
 		if fv, ok := ev.lookupStepQualified(qualName); ok {
@@ -1643,59 +1698,6 @@ func (ev *Evaluator) lookupStepQualified(qualName string) (*FuncVal, bool) {
 		return nil, false
 	}
 	return fv, true
-}
-
-// expandUserStep evaluates a user-defined step body with self bound to
-// the provided fields. All StepVals emitted by the body are
-// collected and returned. If inside a deploy, they're also appended to
-// the current deploy's steps.
-func (ev *Evaluator) expandUserStep(fv *FuncVal, fields map[string]Value) Value {
-	stepDecl, ok := fv.body.(*ast.DeclDecl)
-	if !ok || stepDecl.Body == nil {
-		return &StructVal{TypeName: fv.Name, Fields: fields}
-	}
-	selfVal := &StructVal{TypeName: "self", Fields: fields}
-	child := newEnv(ev.env)
-	child.set("self", selfVal)
-	// Also bind param names so self.member works AND member works.
-	for _, p := range stepDecl.Params {
-		if v, exists := fields[p.Name.Name]; exists {
-			child.set(p.Name.Name, v)
-		}
-	}
-	prevEnv := ev.env
-	ev.env = child
-	// Walk the body. If we encounter a return statement, evaluate
-	// its value and emit it as a step - user module decls like
-	// `decl dns_rewrite(...) { return rest.resource { ... } }` use
-	// return to produce their step value. Non-return statements
-	// (let bindings, if/for, bare expression steps) are handled
-	// by evalStmt/emitValue as usual.
-	//
-	// Returns nested in if/for set ev.returnVal via evalStmt; check
-	// it after each statement so conditional returns aren't dropped
-	// (matches the callFunc body loop).
-	prevReturn := ev.returnVal
-	ev.returnVal = nil
-	for _, s := range stepDecl.Body.Stmts {
-		if rs, ok := s.(*ast.ReturnStmt); ok && rs.Value != nil {
-			v := ev.evalExpr(rs.Value)
-			ev.emitValue(v)
-			ev.returnVal = nil
-			ev.env = prevEnv
-			ev.returnVal = prevReturn
-			return &NoneVal{}
-		}
-		ev.evalStmt(s)
-		if ev.returnVal != nil {
-			ev.emitValue(ev.returnVal)
-			ev.returnVal = nil
-			break
-		}
-	}
-	ev.env = prevEnv
-	ev.returnVal = prevReturn
-	return &NoneVal{}
 }
 
 func (ev *Evaluator) evalIndex(idx *ast.IndexExpr) Value {

@@ -1,0 +1,25 @@
+module main
+
+import "std"
+import "std/posix"
+import "std/local"
+
+// Let-binding a same-file decl must yield its produced value, not none.
+// expandUserStep emitted the value and returned NoneVal, so `step` was
+// none and the deploy below saw nothing to emit.
+decl managed_file(path: string) std.Step {
+  return posix.copy {
+    dest  = self.path
+    src   = posix.source_inline { content = "x\n" }
+    perm  = "0644"
+    owner = "root"
+    group = "root"
+  }
+}
+
+let host = local.target { name = "local" }
+let step = managed_file { path = "/etc/a.conf" }
+
+std.deploy(name = "files", targets = [host]) {
+  step
+}
