@@ -28,7 +28,10 @@ parse_args() {
 
 # Overridable so the installer can be pointed at a test server or a mirror.
 # Anyone able to set these can already run arbitrary code in this shell, so
-# they are not a privilege boundary; checksum and signature checks still run.
+# they are not a privilege boundary.
+# WARN: a source that omits SHA256SUMS.sig takes the unsigned path below,
+# which only warns. Serving SHA256SUMS alongside the binary then passes
+# every check the installer makes.
 REPO="${SCAMPI_INSTALL_REPO:-scampi-dev/scampi}"
 API="${SCAMPI_INSTALL_API:-https://api.github.com/repos/${REPO}}"
 DL="${SCAMPI_INSTALL_DL:-https://github.com/${REPO}/releases/download}"
