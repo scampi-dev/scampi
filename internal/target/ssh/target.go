@@ -592,11 +592,21 @@ func (t *SSHTarget) writeTempFile(data []byte) (string, error) {
 	}
 	tmp := "/tmp/.scampi-" + hex.EncodeToString(buf[:])
 
-	f, err := t.sftp.Create(tmp)
+	// O_EXCL so a pre-created path is an error, never a file scampi writes
+	// into. SFTP has no mode argument on open, so the file is briefly at the
+	// server's default mode - the chmod below lands before any data does.
+	f, err := t.sftp.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = f.Close() }()
+
+	// Before the write, not after: /tmp is world-readable on the target and
+	// data carries rendered templates and decrypted secrets.
+	if err := t.sftp.Chmod(tmp, target.StagedFileMode); err != nil {
+		_ = t.sftp.Remove(tmp)
+		return "", err
+	}
 
 	if _, err := f.ReadFrom(bytes.NewReader(data)); err != nil {
 		_ = t.sftp.Remove(tmp)

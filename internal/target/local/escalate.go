@@ -37,7 +37,11 @@ func (t POSIXTarget) escalatedWriteFile(ctx context.Context, path string, data [
 	}
 	tmp := "/tmp/.scampi-" + hex.EncodeToString(buf[:])
 
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	// Owner-only, and created exclusively. data is whatever the step is
+	// writing, which includes rendered templates and decrypted secrets, and
+	// /tmp is readable by every local account. O_EXCL additionally means a
+	// pre-created path is an error rather than a file scampi writes into.
+	if err := writeStagedFile(tmp, data); err != nil {
 		return target.StagingError{Path: path, Err: err}
 	}
 	defer func() { _ = os.Remove(tmp) }()
@@ -116,6 +120,22 @@ func (t POSIXTarget) escalatedSymlink(ctx context.Context, tgt, link string) err
 		}
 	}
 	return nil
+}
+
+// writeStagedFile creates path owner-only and exclusively, then writes data.
+// os.WriteFile would not do: its mode applies only when it creates the file,
+// and it has no O_EXCL.
+func writeStagedFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, target.StagedFileMode)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	return f.Close()
 }
 
 func (t POSIXTarget) escalatedMkdir(ctx context.Context, path string, mode fs.FileMode) error {

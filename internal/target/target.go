@@ -337,6 +337,13 @@ func (e NoEscalationError) Error() string {
 	}
 }
 
+// StagedFileMode is the mode every escalated-write staging file is created
+// with. Staging happens in /tmp, which every local account can read, and the
+// bytes passing through are whatever the step writes: rendered templates and
+// decrypted secrets included. Owner-only is the only defensible default, and
+// the destination's own mode is applied by the privileged copy afterwards.
+const StagedFileMode fs.FileMode = 0o600
+
 // StagingError is returned when writing a temp file for
 // escalated copy fails.
 type StagingError struct {

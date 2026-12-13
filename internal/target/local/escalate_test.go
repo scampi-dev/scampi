@@ -387,6 +387,80 @@ func Test_UpdateCache_ErrorsWithoutUpgradeSupport(t *testing.T) {
 	}
 }
 
+// newStagingTarget creates a POSIXTarget whose escalation tool preserves a
+// copy of the staged file, mode included, so the test can inspect the file as
+// the privileged copy saw it rather than after cleanup removed it.
+func newStagingTarget(t *testing.T) (POSIXTarget, string) {
+	t.Helper()
+	dir := t.TempDir()
+	kept := filepath.Join(dir, "kept")
+	script := filepath.Join(dir, "escalate")
+
+	// Invoked as: <script> cp <staged> <destination>
+	err := os.WriteFile(script, []byte(
+		"#!/bin/sh\ncp -p \"$2\" "+kept+"\n",
+	), 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tgt := POSIXTarget{Base: posix.Base{Escalate: script}}
+	tgt.Runner = tgt.RunCommand
+	return tgt, kept
+}
+
+// Test_EscalatedWriteFile_CreatesOwnerOnlyStagingFile pins issue #309: the
+// staged file lived in world-readable /tmp at 0644 while holding whatever the
+// step was writing, decrypted secrets included.
+func Test_EscalatedWriteFile_CreatesOwnerOnlyStagingFile(t *testing.T) {
+	tgt, kept := newStagingTarget(t)
+
+	if err := tgt.escalatedWriteFile(t.Context(), "/etc/config", []byte("hunter2")); err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := os.Stat(kept)
+	if err != nil {
+		t.Fatalf("escalation tool saw no staged file: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Errorf("staged mode: got %04o, want 0600", got)
+	}
+
+	data, err := os.ReadFile(kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "hunter2" {
+		t.Errorf("staged content: got %q, want %q", data, "hunter2")
+	}
+}
+
+// Test_WriteStagedFile_RejectsExistingPath covers the O_EXCL half: scampi
+// never writes into a path somebody else created, however it got there.
+func Test_WriteStagedFile_RejectsExistingPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "squatted")
+	if err := os.WriteFile(path, nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+
+	err := writeStagedFile(path, []byte("hunter2"))
+	if err == nil {
+		t.Fatal("wrote into a pre-existing staging path")
+	}
+	if !errors.Is(err, os.ErrExist) {
+		t.Errorf("error: got %v, want os.ErrExist", err)
+	}
+
+	data, rerr := os.ReadFile(path)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	if len(data) != 0 {
+		t.Errorf("secret leaked into the squatted file: %q", data)
+	}
+}
+
 func Test_UpdateCache_ReturnsCacheUpdateError(t *testing.T) {
 	tgt := newFailTarget(t)
 	tgt.PkgBackend = &pkgmgr.Backend{
