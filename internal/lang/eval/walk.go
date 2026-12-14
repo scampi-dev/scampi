@@ -43,10 +43,15 @@ func Walk(v Value, fn WalkFunc) {
 	}
 }
 
-// WalkResult walks all values in a Result (bindings + expressions).
+// WalkResult walks all values in a Result (bindings + expressions), bindings
+// in declaration order. Ranging r.Bindings directly was the bug in #550: map
+// order is randomized, so the linker saw same-named targets in a different
+// order each run and blamed whichever it happened to reach first.
 func WalkResult(r *Result, fn WalkFunc) {
-	for _, v := range r.Bindings {
-		Walk(v, fn)
+	for _, name := range r.BindingOrder {
+		if v, ok := r.Bindings[name]; ok {
+			Walk(v, fn)
+		}
 	}
 	for _, v := range r.Exprs {
 		Walk(v, fn)

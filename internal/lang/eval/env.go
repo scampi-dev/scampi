@@ -7,6 +7,10 @@ package eval
 type envScope struct {
 	parent *envScope
 	vars   map[string]Value
+	// order records first-insertion order. Map iteration is randomized, and
+	// the linker reads the top-level scope to decide which of two same-named
+	// targets was "declared first" - see #550.
+	order []string
 }
 
 func newEnv(parent *envScope) *envScope {
@@ -14,6 +18,9 @@ func newEnv(parent *envScope) *envScope {
 }
 
 func (e *envScope) set(name string, v Value) {
+	if _, exists := e.vars[name]; !exists {
+		e.order = append(e.order, name)
+	}
 	e.vars[name] = v
 }
 

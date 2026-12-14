@@ -241,5 +241,10 @@ func (v *OpaqueVal) String() string { return v.TypeName }
 // The caller (linker) interprets these based on RetType/TypeName.
 type Result struct {
 	Bindings map[string]Value // all top-level let bindings
-	Exprs    []Value          // top-level bare expressions (block fills, decl invocations)
+	// BindingOrder lists Bindings keys in declaration order. Anything that
+	// walks the bindings must go through it: ranging the map directly makes
+	// link order random, and the linker reports which of two same-named
+	// targets came first. Set it whenever Bindings is set.
+	BindingOrder []string
+	Exprs        []Value // top-level bare expressions (block fills, decl invocations)
 }

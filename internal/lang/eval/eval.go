@@ -207,6 +207,7 @@ func Eval(f *ast.File, source []byte, opts ...Option) (*Result, []Error) {
 	ev.registerSiblingModules()
 	ev.evalFile(f)
 	ev.result.Bindings = ev.env.vars
+	ev.result.BindingOrder = ev.env.order
 	return &ev.result, ev.errs
 }
 

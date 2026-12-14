@@ -132,9 +132,11 @@ func spanLocation(s spec.Span) string {
 
 // bindingName returns the let-binding name for a value, or "" if it's
 // a bare expression.
+// Walks in declaration order so two names bound to the same value resolve to
+// the first one rather than to whichever the map hands back.
 func bindingName(r *eval.Result, v eval.Value) string {
-	for name, bv := range r.Bindings {
-		if bv == v {
+	for _, name := range r.BindingOrder {
+		if r.Bindings[name] == v {
 			return name
 		}
 	}

@@ -111,6 +111,7 @@ func Test_Link_RejectsUnresolvedTarget(t *testing.T) {
 				Fields:   map[string]eval.Value{"name": &eval.StringVal{V: "bad"}},
 			},
 		},
+		BindingOrder: []string{"bad"},
 	}
 	reg := engine.NewRegistry()
 	_, err := linker.Link(result, reg, "test.scampi")
