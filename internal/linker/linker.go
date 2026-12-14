@@ -70,6 +70,14 @@ func Link(result *eval.Result, reg Registry, path string, opts ...LinkOption) (s
 		Targets: make(map[string]spec.DeclaredTarget),
 	}
 
+	// A value reachable by more than one path is still one declaration.
+	// `let fleet = [a, b]` makes the walk reach each target twice, once as its
+	// own binding and once inside the list, and registering it twice tripped
+	// the duplicate-name check against itself (#553). Pointer identity is the
+	// discriminator: the same target reached twice is this case, two distinct
+	// targets sharing a name is the error that must survive.
+	linked := map[eval.Value]bool{}
+
 	var linkErr error
 	eval.WalkResult(result, func(v eval.Value) bool {
 		if linkErr != nil {
@@ -77,9 +85,17 @@ func Link(result *eval.Result, reg Registry, path string, opts ...LinkOption) (s
 		}
 		switch sv := v.(type) {
 		case *eval.StructVal:
+			if linked[sv] {
+				return false
+			}
+			linked[sv] = true
 			linkErr = linkStructVal(sv, result, reg, &cfg, &lc)
 			return false // don't descend into fields
 		case *eval.BlockResultVal:
+			if linked[sv] {
+				return false
+			}
+			linked[sv] = true
 			linkErr = linkBlockResult(sv, reg, &cfg, &lc)
 			return false
 		}

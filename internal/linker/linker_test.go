@@ -3,6 +3,7 @@
 package linker_test
 
 import (
+	"errors"
 	"testing"
 
 	"scampi.dev/scampi/internal/controller"
@@ -68,6 +69,86 @@ std.deploy(name = "web", targets = [vps]) {
 	}
 	if db.Steps[1].Type.Kind() != "dir" {
 		t.Errorf("step 1 kind: got %q, want %q", db.Steps[1].Type.Kind(), "dir")
+	}
+}
+
+// Test_Link_AcceptsLetBoundTargetList pins #553. Every other example inlines
+// the list, so the walk reached each target once; binding the list makes it
+// reachable twice, as its own binding and inside the list, and the second
+// registration tripped the duplicate-name check against itself.
+func Test_Link_AcceptsLetBoundTargetList(t *testing.T) {
+	src := `
+module main
+import "std"
+import "std/posix"
+import "std/ssh"
+
+let a = ssh.target { name = "a", host = "10.0.0.1", user = "root" }
+let b = ssh.target { name = "b", host = "10.0.0.2", user = "root" }
+let fleet = [a, b]
+
+std.deploy(name = "web", targets = fleet) {
+  posix.dir { path = "/var/www" }
+}
+`
+	cfg := evalAndLink(t, src)
+
+	if len(cfg.Targets) != 2 {
+		t.Fatalf("targets: got %d, want 2", len(cfg.Targets))
+	}
+	for _, name := range []string{"a", "b"} {
+		if _, ok := cfg.Targets[name]; !ok {
+			t.Errorf("target %q not found", name)
+		}
+	}
+	if len(cfg.Deploy) != 1 {
+		t.Fatalf("deploys: got %d, want 1", len(cfg.Deploy))
+	}
+	if got := cfg.Deploy[0].Targets; len(got) != 2 {
+		t.Fatalf("deploy targets: got %v, want 2", got)
+	}
+}
+
+// Test_Link_RejectsTwoTargetsSharingName is the other half: deduplication is
+// by pointer, so two genuinely distinct targets with one name must still fail.
+func Test_Link_RejectsTwoTargetsSharingName(t *testing.T) {
+	src := `
+module main
+import "std"
+import "std/posix"
+import "std/ssh"
+
+let first  = ssh.target { name = "web", host = "10.0.0.1", user = "root" }
+let second = ssh.target { name = "web", host = "10.0.0.2", user = "root" }
+
+std.deploy(name = "d", targets = [first, second]) {
+  posix.dir { path = "/var/www" }
+}
+`
+	modules, err := check.BootstrapModules(std.FS)
+	if err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	l := lex.New("test.scampi", []byte(src))
+	p := parse.New(l)
+	f := p.Parse()
+	c := check.New(modules)
+	c.Check(f)
+	r, evalErrs := eval.Eval(f, []byte(src), eval.WithStubs(std.FS))
+	if len(evalErrs) > 0 {
+		t.Fatalf("eval: %v", evalErrs)
+	}
+
+	_, err = linker.Link(r, engine.NewRegistry(), "test.scampi")
+	if err == nil {
+		t.Fatal("two targets named \"web\" were accepted")
+	}
+	var dup *linker.DuplicateTargetError
+	if !errors.As(err, &dup) {
+		t.Fatalf("error: got %T %v, want *linker.DuplicateTargetError", err, err)
+	}
+	if dup.Name != "web" {
+		t.Errorf("duplicate name: got %q, want %q", dup.Name, "web")
 	}
 }
 
