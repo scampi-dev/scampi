@@ -78,6 +78,16 @@ func Test_Rule_ImportCapabilities(t *testing.T) {
 			allowedImports: "crypto/sha256",
 		},
 		{
+			pattern:        "internal/step/copy/copy_file_op.go",
+			allowedImports: "crypto/sha256",
+		},
+		{
+			// Test double, but it implements FileDigest so fixtures take the
+			// same path a real target takes rather than the fallback.
+			pattern:        "internal/target/mem.go",
+			allowedImports: "crypto/sha256",
+		},
+		{
 			pattern:        "internal/step/pkg/convert.go",
 			allowedImports: "crypto/sha256,net/url",
 		},
@@ -110,8 +120,10 @@ func Test_Rule_ImportCapabilities(t *testing.T) {
 			allowedImports: "os",
 		},
 		{
-			pattern:        "internal/target/local/posix.go",
-			allowedImports: "os,os/exec,os/user",
+			pattern: "internal/target/local/posix.go",
+			// sha256 for FileDigest: hashing in place is what lets a
+			// converged check skip pulling the whole file (#557).
+			allowedImports: "os,os/exec,os/user,crypto/sha256",
 		},
 		{
 			pattern:        "internal/target/local/escalate.go",

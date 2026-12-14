@@ -180,6 +180,59 @@ func (t *SSHTarget) WriteFile(ctx context.Context, path string, data []byte) err
 	return normalizeError(err)
 }
 
+// digestTools are tried in order. sha256sum is coreutils, shasum ships with
+// perl on BSD and macOS, and openssl is the last resort because its output
+// format has moved between versions.
+var digestTools = []struct {
+	probe string
+	cmd   string
+}{
+	{"sha256sum", "sha256sum %s"},
+	{"shasum", "shasum -a 256 %s"},
+	{"openssl", "openssl dgst -sha256 -r %s"},
+}
+
+// FileDigest hashes on the target and returns 64 hex characters, which is the
+// whole point: comparing a 70MB artifact costs one round trip and a 64-byte
+// response instead of 70MB on the wire (#557).
+//
+// Reports ErrCommandNotFound when the target has no digest tool, so the caller
+// can fall back to a full read rather than treating it as drift.
+func (t *SSHTarget) FileDigest(ctx context.Context, path string) (string, error) {
+	if _, err := t.Stat(ctx, path); err != nil {
+		return "", err
+	}
+
+	quoted := target.ShellQuote(path)
+	for _, tool := range digestTools {
+		probe, err := t.RunCommand(ctx, "command -v "+tool.probe)
+		if err != nil {
+			return "", err
+		}
+		if probe.ExitCode != 0 {
+			continue
+		}
+
+		cmd := strings.Replace(tool.cmd, "%s", quoted, 1)
+		res, err := t.RunCommand(ctx, cmd)
+		if err != nil {
+			return "", err
+		}
+		if res.ExitCode != 0 {
+			// The tool exists but refused this file: a permission wall, not
+			// a missing tool, so trying the next one would report the same.
+			return "", errs.WrapErrf(target.ErrPermission, "%s: %s", path, strings.TrimSpace(res.Stderr))
+		}
+		// Every one of them prints "<hex>  <path>" or "<hex> *<path>".
+		fields := strings.Fields(res.Stdout)
+		if len(fields) == 0 {
+			return "", errs.WrapErrf(target.ErrCommandNotFound, "%s produced no digest", tool.probe)
+		}
+		return strings.ToLower(fields[0]), nil
+	}
+	return "", errs.WrapErrf(target.ErrCommandNotFound, "no sha256 tool on target")
+}
+
 func (t *SSHTarget) Stat(ctx context.Context, path string) (fs.FileInfo, error) {
 	info, err := t.sftp.Stat(path)
 	if err != nil {

@@ -5,6 +5,9 @@ package copy
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -75,7 +78,7 @@ func (op *copyFileOp) Check(
 		}
 	}
 
-	destData, err := fsTgt.ReadFile(ctx, op.dest)
+	same, destSize, err := op.destMatches(ctx, fsTgt, tgt, srcData)
 	if err != nil {
 		return spec.CheckUnsatisfied, []spec.DriftDetail{{
 			Field:   "content",
@@ -83,10 +86,10 @@ func (op *copyFileOp) Check(
 		}}, nil
 	}
 
-	if !bytes.Equal(srcData, destData) {
+	if !same {
 		drift := []spec.DriftDetail{{
 			Field:   "content",
-			Current: fmt.Sprintf("%d bytes", len(destData)),
+			Current: fmt.Sprintf("%d bytes", destSize),
 			Desired: fmt.Sprintf("%d bytes", len(srcData)),
 		}}
 		if op.backup {
@@ -99,6 +102,45 @@ func (op *copyFileOp) Check(
 	}
 
 	return spec.CheckSatisfied, nil, nil
+}
+
+// destMatches reports whether the destination already holds srcData, and the
+// destination's size for the drift report.
+//
+// Prefers a digest from the target: comparing a 70MB artifact then costs one
+// round trip and 64 bytes rather than 70MB on the wire, per host, per run
+// (#557). Falls back to reading the file whole when the target cannot hash
+// in place, which is correct but is the cost this exists to avoid.
+func (op *copyFileOp) destMatches(
+	ctx context.Context,
+	fsTgt target.Filesystem,
+	tgt target.Target,
+	srcData []byte,
+) (same bool, destSize int64, err error) {
+	if dig, ok := tgt.(target.FileDigest); ok {
+		destDigest, derr := dig.FileDigest(ctx, op.dest)
+		if derr == nil {
+			srcSum := sha256.Sum256(srcData)
+			if hex.EncodeToString(srcSum[:]) == destDigest {
+				return true, int64(len(srcData)), nil
+			}
+			// Size is only for the drift line, so a Stat failure here must
+			// not turn a real difference into an error.
+			if info, serr := fsTgt.Stat(ctx, op.dest); serr == nil {
+				return false, info.Size(), nil
+			}
+			return false, 0, nil
+		}
+		if !errors.Is(derr, target.ErrCommandNotFound) {
+			return false, 0, derr
+		}
+	}
+
+	destData, err := fsTgt.ReadFile(ctx, op.dest)
+	if err != nil {
+		return false, 0, err
+	}
+	return bytes.Equal(srcData, destData), int64(len(destData)), nil
 }
 
 func (op *copyFileOp) Execute(ctx context.Context, ctl controller.Controller, tgt target.Target) (spec.Result, error) {

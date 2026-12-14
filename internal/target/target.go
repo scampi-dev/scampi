@@ -46,6 +46,16 @@ type (
 		Remove(ctx context.Context, path string) error
 		Mkdir(ctx context.Context, path string, mode fs.FileMode) error
 	}
+	// FileDigest answers "is this file already the one I want" without
+	// moving the file. Optional: a target that cannot hash in place is
+	// still correct, it just pays a full read to find out, so callers
+	// type-assert and fall back rather than requiring it.
+	FileDigest interface {
+		// FileDigest returns the lowercase hex SHA-256 of path. A missing
+		// file is ErrNotExist, not an empty digest, so "absent" and "empty
+		// file" stay distinguishable.
+		FileDigest(ctx context.Context, path string) (string, error)
+	}
 	FileMode interface {
 		Chmod(ctx context.Context, path string, mode fs.FileMode) error
 		ChmodRecursive(ctx context.Context, path string, mode fs.FileMode) error

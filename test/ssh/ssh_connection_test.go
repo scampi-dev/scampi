@@ -186,6 +186,49 @@ func Test_SSH_RejectsPublicKeyAsPrivate(t *testing.T) {
 // SFTP Operation Tests
 // -----------------------------------------------------------------------------
 
+// Test_SSH_MatchesKnownDigest exercises the real digest path against a real
+// host, which the mem target cannot: whether sha256sum / shasum / openssl is
+// present, and whether the chosen tool's output parses, is a property of the
+// host rather than of the code (#557).
+func Test_SSH_MatchesKnownDigest(t *testing.T) {
+	env, cleanup := harness.SetupSSHTestEnv(t)
+	defer cleanup()
+
+	tgt := harness.ConnectSSH(t, env)
+	defer tgt.Close()
+
+	ctx := t.Context()
+	path := "/tmp/test-digest.txt"
+	if err := tgt.WriteFile(ctx, path, []byte("hello")); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	defer func() { _ = tgt.Remove(ctx, path) }()
+
+	got, err := tgt.FileDigest(ctx, path)
+	if err != nil {
+		t.Fatalf("FileDigest: %v", err)
+	}
+	const want = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+	if got != want {
+		t.Errorf("digest: got %q, want %q", got, want)
+	}
+}
+
+// Test_SSH_ReportsMissingDigestPath keeps absent distinguishable from empty.
+// Returning "" for a missing file would read as a digest mismatch and send
+// copy down the write path on every run.
+func Test_SSH_ReportsMissingDigestPath(t *testing.T) {
+	env, cleanup := harness.SetupSSHTestEnv(t)
+	defer cleanup()
+
+	tgt := harness.ConnectSSH(t, env)
+	defer tgt.Close()
+
+	if _, err := tgt.FileDigest(t.Context(), "/tmp/does-not-exist-digest"); err == nil {
+		t.Fatal("expected an error for a missing path")
+	}
+}
+
 func Test_SSH_RoundTripsFileContent(t *testing.T) {
 	env, cleanup := harness.SetupSSHTestEnv(t)
 	defer cleanup()

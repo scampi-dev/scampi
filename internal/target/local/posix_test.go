@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -136,6 +137,49 @@ func Test_Local_ReportsNotExistSentinel(t *testing.T) {
 
 // The path must survive normalization: a bare sentinel tells the user a path
 // does not exist without saying which one.
+// Test_FileDigest_MatchesKnownHash pins the digest against a value computed
+// elsewhere, so a wrong algorithm or encoding cannot agree with itself.
+func Test_FileDigest_MatchesKnownHash(t *testing.T) {
+	var tgt POSIXTarget
+	path := filepath.Join(t.TempDir(), "hello.txt")
+	if err := os.WriteFile(path, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := tgt.FileDigest(t.Context(), path)
+	if err != nil {
+		t.Fatalf("FileDigest: %v", err)
+	}
+	// sha256("hello"), same value sha256sum and openssl print.
+	const want = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+	if got != want {
+		t.Errorf("digest: got %q, want %q", got, want)
+	}
+}
+
+// Test_FileDigest_ReportsMissingFile keeps absent distinguishable from empty:
+// an empty file has a digest, a missing one has an error.
+func Test_FileDigest_ReportsMissingFile(t *testing.T) {
+	var tgt POSIXTarget
+
+	if _, err := tgt.FileDigest(t.Context(), filepath.Join(t.TempDir(), "nope")); err == nil {
+		t.Fatal("expected an error for a missing path")
+	}
+
+	empty := filepath.Join(t.TempDir(), "empty")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := tgt.FileDigest(t.Context(), empty)
+	if err != nil {
+		t.Fatalf("FileDigest on an empty file: %v", err)
+	}
+	const wantEmpty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	if got != wantEmpty {
+		t.Errorf("empty-file digest: got %q, want %q", got, wantEmpty)
+	}
+}
+
 func Test_Local_KeepsPathInNormalizedError(t *testing.T) {
 	var tgt POSIXTarget
 	missing := filepath.Join(t.TempDir(), "nope")

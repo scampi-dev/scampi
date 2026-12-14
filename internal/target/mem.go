@@ -4,6 +4,8 @@ package target
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
 	"strings"
 	"sync"
@@ -83,6 +85,21 @@ func (m *MemTarget) ReadFile(_ context.Context, path string) ([]byte, error) {
 	cp := make([]byte, len(data))
 	copy(cp, data)
 	return cp, nil
+}
+
+// FileDigest exists so tests take the same path a real target takes. Without
+// it every fixture would silently exercise the full-read fallback, which is
+// the branch #557 was about avoiding.
+func (m *MemTarget) FileDigest(_ context.Context, path string) (string, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	data, ok := m.Files[path]
+	if !ok {
+		return "", errs.WrapErrf(ErrNotExist, "%q", path)
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func (m *MemTarget) ReadDir(_ context.Context, path string) ([]fs.DirEntry, error) {

@@ -5,7 +5,10 @@ package local
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -39,6 +42,32 @@ func normalizeError(err error) error {
 		return errs.WrapErrf(target.ErrPermission, "%w", err)
 	}
 	return err
+}
+
+// FileDigest streams the file through the hash rather than reading it whole,
+// so a multi-gigabyte artifact costs a constant amount of memory. Escalation
+// falls back to a full read because `cat` under sudo is what the escalated
+// path has; the digest is then computed here.
+func (t POSIXTarget) FileDigest(ctx context.Context, path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsPermission(err) && t.Escalate != "" {
+			data, rerr := t.escalatedReadFile(ctx, path)
+			if rerr != nil {
+				return "", rerr
+			}
+			sum := sha256.Sum256(data)
+			return hex.EncodeToString(sum[:]), nil
+		}
+		return "", normalizeError(err)
+	}
+	defer func() { _ = f.Close() }()
+
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", normalizeError(err)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func (t POSIXTarget) ReadFile(ctx context.Context, path string) ([]byte, error) {
