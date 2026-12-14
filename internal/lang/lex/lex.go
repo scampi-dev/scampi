@@ -93,7 +93,9 @@ func (l *Lexer) Next() token.Token {
 		l.resumingString = false
 		triple := l.resumingMulti
 		l.resumingMulti = false
-		return l.scanStringSegment(false /* fresh */, triple, l.resumingOpen)
+		open := l.resumingOpen
+		l.resumingOpen = 0
+		return l.scanStringSegment(false /* fresh */, triple, open)
 	}
 
 	// Skip whitespace / comments; emit Semi on ASI-relevant newlines.
