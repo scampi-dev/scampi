@@ -76,7 +76,9 @@ func toLangDiagnostic(err error, cfgPath string, source []byte) *langDiagnostic 
 	}
 	if se, ok := err.(spanned); ok {
 		start, end := se.GetSpan()
-		if start > 0 && len(source) > 0 {
+		// Offset 0 is a real position (the first byte); only an empty
+		// {0,0} span means "no location".
+		if end > 0 && len(source) > 0 {
 			sLine, sCol := offsetToLineCol(source, int(start))
 			eLine, eCol := offsetToLineCol(source, int(end))
 			span.StartLine = sLine

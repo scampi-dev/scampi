@@ -146,6 +146,23 @@ func Test_LoadConfig_ReportsParseErrorWithSpan(t *testing.T) {
 	}
 }
 
+func Test_LoadConfig_ReportsSpanAtFileStart(t *testing.T) {
+	ctl := controller.NewMem()
+	ctl.Files["/config.scampi"] = []byte(`"`)
+	reg := engine.NewRegistry()
+
+	capture := &harness.Capture{}
+	_, err := linker.LoadConfig(captureCtx(t, capture), "/config.scampi", ctl, reg)
+	if err == nil {
+		t.Fatal("expected error for unterminated string")
+	}
+
+	tmpl := firstDiagnosticTemplate(t, capture)
+	if tmpl.Span == nil || tmpl.Span.StartLine != 1 || tmpl.Span.StartCol != 1 {
+		t.Fatalf("span = %+v, want start at 1:1", tmpl.Span)
+	}
+}
+
 // firstDiagnosticTemplate returns the template of the first diagnostic
 // raised through capture. Every linker diagnostic is now delivered via
 // the emitter, so the error chain carries only sentinel values.

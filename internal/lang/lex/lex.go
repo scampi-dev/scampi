@@ -47,13 +47,16 @@ type Lexer struct {
 	// resumingMulti carries the triple flag of the popped frame so the
 	// resumed scan picks the right scanner.
 	resumingMulti bool
+	// resumingOpen carries the popped frame's opening-delimiter offset.
+	resumingOpen uint32
 
 	errs []Error
 }
 
 type interpFrame struct {
-	braces int  // unmatched '{' count (starts at 1 for the ${)
-	multi  bool // enclosing string was multi-line (backtick); resume in multi mode after RInterp
+	braces int    // unmatched '{' count (starts at 1 for the ${)
+	multi  bool   // enclosing string was multi-line (backtick); resume in multi mode after RInterp
+	open   uint32 // offset of the enclosing string's opening delimiter
 }
 
 // New returns a lexer reading from src. name is retained for callers
@@ -90,7 +93,7 @@ func (l *Lexer) Next() token.Token {
 		l.resumingString = false
 		triple := l.resumingMulti
 		l.resumingMulti = false
-		return l.scanStringSegment(false /* fresh */, triple)
+		return l.scanStringSegment(false /* fresh */, triple, l.resumingOpen)
 	}
 
 	// Skip whitespace / comments; emit Semi on ASI-relevant newlines.
@@ -329,11 +332,12 @@ func (l *Lexer) scanPunct(start uint32) (token.Token, bool) {
 		case '}':
 			if frame.braces == 1 {
 				// This } closes the interpolation.
-				multi := frame.multi
+				multi, open := frame.multi, frame.open
 				l.pos++
 				l.interp = l.interp[:len(l.interp)-1]
 				l.resumingString = true
 				l.resumingMulti = multi
+				l.resumingOpen = open
 				return l.emit(token.RInterp, start, uint32(l.pos)), true
 			}
 			frame.braces--
@@ -440,8 +444,9 @@ func (l *Lexer) scanPunct(start uint32) (token.Token, bool) {
 // matching closing " ` ".
 func (l *Lexer) enterString() token.Token {
 	multi := l.src[l.pos] == '`'
+	open := uint32(l.pos)
 	l.pos++ // consume opening delimiter
-	return l.scanStringSegment(true /* fresh */, multi)
+	return l.scanStringSegment(true /* fresh */, multi, open)
 }
 
 // scanStringSegment scans text from l.pos up to the next ${ or
@@ -456,7 +461,9 @@ func (l *Lexer) enterString() token.Token {
 //
 // The emitted segment token's Pos/End cover ONLY the text content
 // of the segment (not the surrounding delimiter or ${ markers).
-func (l *Lexer) scanStringSegment(fresh, multi bool) token.Token {
+// open is the offset of the string's opening delimiter, which
+// unterminated-string errors are anchored at.
+func (l *Lexer) scanStringSegment(fresh, multi bool, open uint32) token.Token {
 	closer := byte('"')
 	if multi {
 		closer = '`'
@@ -496,7 +503,7 @@ func (l *Lexer) scanStringSegment(fresh, multi bool) token.Token {
 				interpStart := uint32(l.pos)
 				l.pos += 2
 				interpEnd := uint32(l.pos)
-				l.interp = append(l.interp, interpFrame{braces: 1, multi: multi})
+				l.interp = append(l.interp, interpFrame{braces: 1, multi: multi, open: open})
 				// Queue LInterp for next Next() call.
 				l.pending = token.Token{Kind: token.LInterp, Pos: interpStart, End: interpEnd}
 				l.hasPending = true
@@ -517,7 +524,7 @@ func (l *Lexer) scanStringSegment(fresh, multi bool) token.Token {
 			// Unterminated single-line string.
 			l.addErr(
 				ErrUnterminatedString,
-				token.Span{Start: start - 1, End: uint32(l.pos)},
+				token.Span{Start: open, End: uint32(l.pos)},
 				"unterminated string literal (no closing \")",
 			)
 			return l.emit(segmentKind(fresh, true, multi), start, uint32(l.pos))
@@ -532,7 +539,7 @@ func (l *Lexer) scanStringSegment(fresh, multi bool) token.Token {
 	}
 	l.addErr(
 		ErrUnterminatedString,
-		token.Span{Start: start - 1, End: uint32(l.pos)},
+		token.Span{Start: open, End: uint32(l.pos)},
 		msg,
 	)
 	return l.emit(segmentKind(fresh, true, multi), start, uint32(l.pos))

@@ -207,6 +207,22 @@ func Test_Lex_ErrorsOnUnterminatedString(t *testing.T) {
 	}
 }
 
+func Test_Lex_AnchorsUnterminatedStringAtOpeningQuote(t *testing.T) {
+	for _, tc := range []struct {
+		src  string
+		want uint32
+	}{
+		{`"`, 0},
+		{`x = "a${b}c`, 4},
+		{"x = \"a${b}c\nlet y = 1", 4},
+	} {
+		_, errs := tokenize(t, tc.src)
+		if len(errs) == 0 || errs[0].Span.Start != tc.want {
+			t.Errorf("%q: errs = %v, want first span to start at %d", tc.src, errs, tc.want)
+		}
+	}
+}
+
 func Test_Lex_ErrorsOnInvalidEscape(t *testing.T) {
 	_, errs := tokenize(t, `"bad\xescape"`)
 	if len(errs) == 0 {
