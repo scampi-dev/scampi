@@ -1,0 +1,37 @@
+module main    // the module
+
+import "std"        // core
+import "std/posix"
+import "std/local"
+
+let port = 8080     // public port
+
+let debug = false   // blank line follows
+
+let ports = [
+  80,   // http
+  443,
+]
+
+let env = {
+  "LOG": "info",    // default level
+  "URL": "http://example.com", // has // inside a string
+  "NAME": "café", // non-ASCII
+  "TZ": "UTC",
+}
+
+func double(n: int) int {
+  return n * 2      // simple
+}
+
+let host = local.target { name = "host" }
+
+std.deploy(name = "web", targets = [host]) {
+  // own-line comment stays on its own line
+  posix.dir {
+    path = "/srv/web"   // web root
+    perm = "0755"       // world-readable
+  }
+  posix.dir { path = "/srv/logs" }   // logs
+  posix.dir { path = "/srv/tmp" }
+}   // after deploy

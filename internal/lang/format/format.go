@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"scampi.dev/scampi/internal/lang/ast"
 	"scampi.dev/scampi/internal/lang/lex"
@@ -35,7 +36,7 @@ func Format(src []byte) ([]byte, error) {
 		buf:      &bytes.Buffer{},
 	}
 	pr.file(f)
-	return pr.buf.Bytes(), nil
+	return alignEOLComments(pr.buf.Bytes(), pr.eolAt), nil
 }
 
 type printer struct {
@@ -43,6 +44,7 @@ type printer struct {
 	comments []lex.Comment
 	buf      *bytes.Buffer
 	indent   int
+	eolAt    []int // output offsets of end-of-line comments
 }
 
 // Indent Helpers
@@ -81,26 +83,110 @@ func (p *printer) emitCommentsBefore(pos uint32) {
 	for len(p.comments) > 0 && p.comments[0].Start < pos {
 		c := p.comments[0]
 		p.comments = p.comments[1:]
-		p.writeIndent()
-		p.write(c.Text)
-		p.newline()
+		if p.eolComment(c) {
+			p.appendToLastLine(c.Text)
+		} else {
+			p.writeIndent()
+			p.write(c.Text)
+			p.newline()
+		}
 		// Preserve blank line between this comment and whatever follows
 		// (the next comment or the node at `pos`).
 		nextPos := pos
 		if len(p.comments) > 0 && p.comments[0].Start < pos {
 			nextPos = p.comments[0].Start
 		}
-		if p.hasBlankLineBetween(c.End, nextPos) {
+		if p.hasBlankLineBetween(c.End, nextPos) && !bytes.HasSuffix(p.buf.Bytes(), []byte("\n\n")) {
 			p.newline()
 		}
 	}
 }
 
+// eolComment reports whether c follows code on its line.
+func (p *printer) eolComment(c lex.Comment) bool {
+	for i := int(c.Start) - 1; i >= 0; i-- {
+		switch p.src[i] {
+		case ' ', '\t':
+		case '\n':
+			return false
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// appendToLastLine adds text to the end of the last finished line.
+func (p *printer) appendToLastLine(text string) {
+	out := p.buf.Bytes()
+	end := len(out)
+	for end > 0 && out[end-1] == '\n' {
+		end--
+	}
+	breaks := len(out) - end
+	p.buf.Truncate(end)
+	p.eolAt = append(p.eolAt, end)
+	p.write(" " + text)
+	for range breaks {
+		p.newline()
+	}
+}
+
+// alignEOLComments aligns comments on consecutive same-indent lines, like gofmt.
+func alignEOLComments(out []byte, eolAt []int) []byte {
+	if len(eolAt) == 0 {
+		return out
+	}
+	lines := bytes.SplitAfter(out, []byte("\n"))
+	split := make(map[int]int, len(eolAt))
+	lineStart, li := 0, 0
+	for _, off := range eolAt {
+		for lineStart+len(lines[li]) <= off {
+			lineStart += len(lines[li])
+			li++
+		}
+		split[li] = off - lineStart
+	}
+
+	var res bytes.Buffer
+	for i := 0; i < len(lines); {
+		if _, ok := split[i]; !ok {
+			_, _ = res.Write(lines[i])
+			i++
+			continue
+		}
+		indent := leadingSpaces(lines[i])
+		end, width := i, 0
+		for ; end < len(lines); end++ {
+			col, ok := split[end]
+			if !ok || leadingSpaces(lines[end]) != indent {
+				break
+			}
+			width = max(width, utf8.RuneCount(lines[end][:col]))
+		}
+		for ; i < end; i++ {
+			col := split[i]
+			_, _ = res.Write(lines[i][:col])
+			_, _ = res.WriteString(strings.Repeat(" ", width-utf8.RuneCount(lines[i][:col])))
+			_, _ = res.Write(lines[i][col:])
+		}
+	}
+	return res.Bytes()
+}
+
+func leadingSpaces(line []byte) int {
+	return len(line) - len(bytes.TrimLeft(line, " "))
+}
+
 // emitTrailingComments writes any remaining comments after the last node.
 func (p *printer) emitTrailingComments() {
 	for _, c := range p.comments {
-		p.write(c.Text)
-		p.newline()
+		if p.eolComment(c) {
+			p.appendToLastLine(c.Text)
+		} else {
+			p.write(c.Text)
+			p.newline()
+		}
 	}
 	p.comments = nil
 }
@@ -755,6 +841,7 @@ func (p *printer) structLit(s *ast.StructLit) {
 		p.emitCommentsBefore(st.Span().Start)
 		p.stmt(st)
 	}
+	p.emitCommentsBefore(s.SrcSpan.End)
 	p.out()
 	p.writeIndent()
 	p.write("}")
