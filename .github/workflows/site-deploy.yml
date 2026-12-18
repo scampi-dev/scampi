@@ -63,7 +63,7 @@ jobs:
       # dependency bump costs one package rebuild rather than rebuilding
       # Hugo and its 881 dependencies from scratch.
       - name: Cache Go build and module caches
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ steps.gocache.outputs.build }}
