@@ -277,13 +277,14 @@ func ParsePasswdLine(line string) (target.UserInfo, error) {
 // ParseGroupLine parses a getent group line: name:x:gid:member1,member2
 func ParseGroupLine(line string) (target.GroupInfo, error) {
 	parts := strings.Split(line, ":")
-	if len(parts) < 4 {
+	// musl's getent omits the trailing ':' when there are no members.
+	if len(parts) < 3 {
 		// bare-error: parse error, wrapped by step before reaching engine
 		return target.GroupInfo{}, errs.Errorf("unexpected group format: %q", line)
 	}
 	gid, _ := strconv.Atoi(parts[2])
 	var members []string
-	if parts[3] != "" {
+	if len(parts) > 3 && parts[3] != "" {
 		members = strings.Split(parts[3], ",")
 	}
 	return target.GroupInfo{
