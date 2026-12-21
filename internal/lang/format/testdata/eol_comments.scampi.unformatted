@@ -20,6 +20,11 @@ let env = {
   "TZ": "UTC",
 }
 
+let widths = {
+  "a": "日本",   // two wide runes
+  "b": "abcd", // four narrow
+}
+
 func double(n: int) int {
   return n * 2      // simple
 }

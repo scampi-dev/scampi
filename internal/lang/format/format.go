@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"sort"
 	"strings"
-	"unicode/utf8"
 
 	"scampi.dev/scampi/internal/lang/ast"
 	"scampi.dev/scampi/internal/lang/lex"
@@ -96,7 +95,7 @@ func (p *printer) emitCommentsBefore(pos uint32) {
 		if len(p.comments) > 0 && p.comments[0].Start < pos {
 			nextPos = p.comments[0].Start
 		}
-		if p.hasBlankLineBetween(c.End, nextPos) && !bytes.HasSuffix(p.buf.Bytes(), []byte("\n\n")) {
+		if p.hasBlankLineBetween(c.End, nextPos) {
 			p.newline()
 		}
 	}
@@ -118,18 +117,10 @@ func (p *printer) eolComment(c lex.Comment) bool {
 
 // appendToLastLine adds text to the end of the last finished line.
 func (p *printer) appendToLastLine(text string) {
-	out := p.buf.Bytes()
-	end := len(out)
-	for end > 0 && out[end-1] == '\n' {
-		end--
-	}
-	breaks := len(out) - end
-	p.buf.Truncate(end)
-	p.eolAt = append(p.eolAt, end)
+	p.buf.Truncate(len(bytes.TrimRight(p.buf.Bytes(), "\n")))
+	p.eolAt = append(p.eolAt, p.buf.Len())
 	p.write(" " + text)
-	for range breaks {
-		p.newline()
-	}
+	p.newline()
 }
 
 // alignEOLComments aligns comments on consecutive same-indent lines, like gofmt.
@@ -162,12 +153,12 @@ func alignEOLComments(out []byte, eolAt []int) []byte {
 			if !ok || leadingSpaces(lines[end]) != indent {
 				break
 			}
-			width = max(width, utf8.RuneCount(lines[end][:col]))
+			width = max(width, displayWidth(lines[end][:col]))
 		}
 		for ; i < end; i++ {
 			col := split[i]
 			_, _ = res.Write(lines[i][:col])
-			_, _ = res.WriteString(strings.Repeat(" ", width-utf8.RuneCount(lines[i][:col])))
+			_, _ = res.WriteString(strings.Repeat(" ", width-displayWidth(lines[i][:col])))
 			_, _ = res.Write(lines[i][col:])
 		}
 	}
@@ -176,6 +167,18 @@ func alignEOLComments(out []byte, eolAt []int) []byte {
 
 func leadingSpaces(line []byte) int {
 	return len(line) - len(bytes.TrimLeft(line, " "))
+}
+
+// displayWidth counts terminal columns: from U+2E80 up (CJK, emoji) runes take two.
+func displayWidth(text []byte) int {
+	width := 0
+	for _, r := range string(text) {
+		width++
+		if r >= 0x2e80 {
+			width++
+		}
+	}
+	return width
 }
 
 // emitTrailingComments writes any remaining comments after the last node.
