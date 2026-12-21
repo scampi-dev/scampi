@@ -175,6 +175,11 @@ pr-comments number:
   gh api "repos/{{repo}}/pulls/{{number}}/comments"
 
 [group('prs')]
+[doc("Post a review with inline comments (file: reviews-API JSON with event, body, comments[])")]
+review-pr number file:
+  gh api --method POST "repos/{{repo}}/pulls/{{number}}/reviews" --input "{{file}}"
+
+[group('prs')]
 [doc("Show a PR's diff (--name-only for just the file list)")]
 [positional-arguments]
 pr-diff number *args:

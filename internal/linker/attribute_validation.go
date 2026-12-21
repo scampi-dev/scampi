@@ -390,6 +390,7 @@ func (e *attrDeprecationWarning) Diagnostic() event.Event {
 		Template: event.Template{
 			ID:   CodeAttributeDeprecated,
 			Text: "{{.Param}} is deprecated{{if .Message}}: {{.Message}}{{end}}",
+			Hint: "it still works; the stub's @deprecated attribute says what to use instead",
 			Span: e.Src,
 			Data: attrDeprecationData{
 				Param:   e.Param,

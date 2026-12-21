@@ -121,6 +121,8 @@ func (e *secretKeyLookupError) Diagnostic() event.Event {
 		Template: event.Template{
 			ID:   CodeSecretKeyLookupFailed,
 			Text: `secret key {{printf "%q" .Key}} lookup failed: {{.Err}}`,
+			Hint: "check the key exists with `scampi secrets list`, and that the " +
+				"identity that can decrypt it is the one scampi is using",
 			Span: e.Src,
 			Data: secretKeyLookupData{
 				Key: e.Key,

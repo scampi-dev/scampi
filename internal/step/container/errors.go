@@ -185,6 +185,7 @@ func (e ContainerCommandError) Diagnostic() event.Event {
 		Template: event.Template{
 			ID:   CodeCommandFailed,
 			Text: `container {{.Op}} "{{.Name}}" failed`,
+			Hint: "the runtime rejected the operation; its own message follows",
 			Help: "{{.Stderr}}",
 			Data: e,
 			Span: &e.Span,
