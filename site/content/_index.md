@@ -1,5 +1,6 @@
 ---
 title: scampi
+description: Declarative infrastructure convergence. Describe the desired state of your systems and scampi handles the how.
 layout: hextra-home
 ---
 

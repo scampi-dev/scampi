@@ -2,6 +2,7 @@
 title: About
 linkTitle: About
 weight: 2
+description: Why scampi exists, what makes it different, and what the declare, plan, check, apply workflow looks like.
 type: docs
 ---
 

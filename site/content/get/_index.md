@@ -2,6 +2,7 @@
 title: ""
 linkTitle: Install
 weight: 5
+description: Install scampi with the one-liner, Go, a manual download, or from source, and verify a release.
 type: docs
 sidebar:
   open: true
