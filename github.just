@@ -187,6 +187,12 @@ pr-diff number *args:
   exec gh pr diff --repo {{repo}} "$@"
 
 [group('prs')]
+[doc("Show the latest workflow runs (ref: a branch or sha)")]
+runs ref="main":
+  gh api "repos/{{repo}}/actions/runs?branch={{ref}}&per_page=10" \
+    --jq '.workflow_runs[] | [.name, .status, .conclusion, .head_sha[0:8]] | @tsv'
+
+[group('prs')]
 [doc("Show merge readiness of all open PRs (number, mergeable, merge state)")]
 pr-status:
   #!/usr/bin/env bash
