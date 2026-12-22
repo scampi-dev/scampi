@@ -1,0 +1,49 @@
+name: Site
+
+# Builds the docs site, which CI otherwise never does: Hugo is a go.mod
+# tool directive, so `just test full` and `just lint` never compile it and
+# a Hugo bump lands green. That is how 0.172 got through - it removed
+# .Site.Data, which a shortcode still used, and the breakage would only
+# have surfaced at release time in Site Deploy.
+#
+# Path-filtered because a cold run compiles Hugo from source (measured at
+# 20m52s on v0.1.0-alpha.2). The cache key matches CI's so this job rides
+# on the cache that job already saves.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - '.github/workflows/site.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - '.github/workflows/site.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+
+      - name: Resolve Go cache paths
+        id: gocache
+        run: |
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Go build and module caches
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ steps.gocache.outputs.build }}
+            ${{ steps.gocache.outputs.mod }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'site/go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
+
+      - name: Build site
+        run: just site build
