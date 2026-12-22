@@ -231,6 +231,27 @@ add-collaborator user perm="push":
 remove-collaborator user:
   gh api -X DELETE "repos/{{repo}}/collaborators/{{user}}"
 
+[group('access')]
+[doc("Show when a fork PR needs approval before CI runs")]
+fork-ci-policy:
+  gh api "repos/{{repo}}/actions/permissions/fork-pr-contributor-approval"
+
+[group('access')]
+[doc("Approve every workflow run waiting on maintainer consent")]
+approve-fork-runs:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  gh api "repos/{{repo}}/actions/runs?status=action_required" --jq '.workflow_runs[].id' |
+    while read -r id; do
+      echo "approving run $id"
+      gh api -X POST "repos/{{repo}}/actions/runs/$id/approve"
+    done
+
+[group('access')]
+[doc("Set fork CI approval (policy: first_time_contributors_new_to_github|first_time_contributors|all_external_contributors)")]
+set-fork-ci-policy policy:
+  gh api -X PUT "repos/{{repo}}/actions/permissions/fork-pr-contributor-approval" -f approval_policy={{policy}}
+
 # Security
 # -----------------------------------------------------------------------------
 
