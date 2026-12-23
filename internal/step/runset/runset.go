@@ -7,6 +7,7 @@ import (
 
 	"scampi.dev/scampi/internal/errs"
 	"scampi.dev/scampi/internal/spec"
+	"scampi.dev/scampi/internal/step/sharedop"
 )
 
 type (
@@ -77,6 +78,17 @@ func (RunSet) Plan(step spec.DeclaredStep) (spec.Step, error) {
 
 func (a *runSetStep) Desc() string { return a.desc }
 func (a *runSetStep) Kind() string { return "run_set" }
+
+// No join, same reasoning as run: arbitrary commands, arbitrary state.
+func (a *runSetStep) Provides() []spec.Resource {
+	p, _ := sharedop.DeclaredResources(a.step.Config)
+	return p
+}
+
+func (a *runSetStep) Requires() []spec.Resource {
+	_, r := sharedop.DeclaredResources(a.step.Config)
+	return r
+}
 
 func (a *runSetStep) Ops() []spec.Op {
 	op := &runSetOp{

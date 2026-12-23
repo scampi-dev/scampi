@@ -89,7 +89,7 @@ func (c *copyStep) Desc() string { return c.desc }
 func (c *copyStep) Kind() string { return c.kind }
 
 func (c *copyStep) Requires() []spec.Resource {
-	var r []spec.Resource
+	_, r := sharedop.DeclaredResources(c.step.Config)
 	if c.owner != "" {
 		r = append(r, spec.UserResource(c.owner))
 	}
@@ -98,10 +98,15 @@ func (c *copyStep) Requires() []spec.Resource {
 	}
 	return r
 }
+
 func (c *copyStep) SourcePaths() []string {
 	return []string{c.src}
 }
-func (c *copyStep) Provides() []spec.Resource { return []spec.Resource{spec.PathResource(c.dest)} }
+
+func (c *copyStep) Provides() []spec.Resource {
+	p, _ := sharedop.DeclaredResources(c.step.Config)
+	return append(p, spec.PathResource(c.dest))
+}
 
 func (c *copyStep) Ops() []spec.Op {
 	cp := &copyFileOp{

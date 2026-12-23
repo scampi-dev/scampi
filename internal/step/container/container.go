@@ -7,6 +7,7 @@ import (
 
 	"scampi.dev/scampi/internal/errs"
 	"scampi.dev/scampi/internal/spec"
+	"scampi.dev/scampi/internal/step/sharedop"
 	"scampi.dev/scampi/internal/target"
 )
 
@@ -201,8 +202,18 @@ func (c *InstanceConfig) validate(step spec.DeclaredStep) error {
 func (a *instanceStep) Desc() string { return a.desc }
 func (a *instanceStep) Kind() string { return "container.instance" }
 
+// JoinsPredecessors marks the instance as a one-way fence: the image, mounts
+// and config files above it must exist first, but nothing after it waits for
+// the container to be up.
+func (a *instanceStep) JoinsPredecessors() {}
+
+func (a *instanceStep) Provides() []spec.Resource {
+	p, _ := sharedop.DeclaredResources(a.step.Config)
+	return p
+}
+
 func (a *instanceStep) Requires() []spec.Resource {
-	var r []spec.Resource
+	_, r := sharedop.DeclaredResources(a.step.Config)
 	for _, m := range a.mounts {
 		r = append(r, spec.PathResource(m.Source))
 	}

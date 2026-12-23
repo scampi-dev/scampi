@@ -6,6 +6,7 @@ package group
 import (
 	"scampi.dev/scampi/internal/errs"
 	"scampi.dev/scampi/internal/spec"
+	"scampi.dev/scampi/internal/step/sharedop"
 )
 
 // State represents the desired group state.
@@ -91,10 +92,16 @@ func (a *groupStep) Desc() string { return a.desc }
 func (a *groupStep) Kind() string { return "group" }
 
 func (a *groupStep) Provides() []spec.Resource {
+	p, _ := sharedop.DeclaredResources(a.step.Config)
 	if a.state == StatePresent {
-		return []spec.Resource{spec.GroupResource(a.name)}
+		p = append(p, spec.GroupResource(a.name))
 	}
-	return nil
+	return p
+}
+
+func (a *groupStep) Requires() []spec.Resource {
+	_, r := sharedop.DeclaredResources(a.step.Config)
+	return r
 }
 
 func (a *groupStep) Ops() []spec.Op {

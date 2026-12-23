@@ -18,8 +18,33 @@ type stepNode struct {
 	pending     int                    // runtime counter for scheduling
 }
 
+// ordering classifies how a step participates in the step graph.
+type ordering uint8
+
+const (
+	// orderWork orders against declared resources only.
+	orderWork ordering = iota
+	// orderJoin waits for preceding work, releases what follows.
+	orderJoin
+	// orderFence waits for everything before and blocks everything after.
+	orderFence
+)
+
+// orderingOf picks a step's class. Declared resources win: a step that says
+// what it touches is ordered by that and nothing else, which is how a user
+// opts out of either conservative default.
+func orderingOf(act spec.Step) ordering {
+	if hasResources(act) {
+		return orderWork
+	}
+	if _, ok := act.(spec.StepJoin); ok {
+		return orderJoin
+	}
+	return orderFence
+}
+
 // hasResources returns true if the step declares any required or provided
-// resources. Steps without resources act as barriers in the dependency graph.
+// resources.
 func hasResources(act spec.Step) bool {
 	if r, ok := act.(spec.StepRequires); ok && len(r.Requires()) > 0 {
 		return true
@@ -74,32 +99,47 @@ func buildStepGraph(steps []spec.Step) []*stepNode {
 		}
 	}
 
-	// Fence-based barrier edges
+	// Fence and join edges
 	// -----------------------------------------------------------------------------
-	// Steps without resources act as barriers (memory fences): nothing
-	// may reorder across them. Instead of connecting every barrier to every
-	// other node (O(n^2) edges), we chain consecutive barriers and fan edges
-	// in/out to neighboring resource-aware nodes. This produces identical
-	// execution order with O(n) edges.
-	var lastBarrier *stepNode
-	var resourceStepsSinceBarrier []*stepNode
+	// A step that declares nothing cannot be reordered safely, so it fences:
+	// nothing crosses it in either direction. A join fences one way only - it
+	// waits for the work declared above it but releases what follows, so
+	// peers with nothing between them still run concurrently.
+	//
+	// Instead of connecting every fence to every other node (O(n^2) edges),
+	// consecutive fences chain and edges fan in/out to the neighboring work
+	// nodes. Same execution order, O(n) edges.
+	var lastFence *stepNode
+	var workSinceFence []*stepNode
+	var joinsSinceFence []*stepNode
 
 	for _, n := range nodes {
-		if hasResources(n.step) {
-			if lastBarrier != nil {
-				addEdge(lastBarrier, n)
-			}
-			resourceStepsSinceBarrier = append(resourceStepsSinceBarrier, n)
-		} else {
-			// n is a barrier
-			if lastBarrier != nil {
-				addEdge(lastBarrier, n)
-			}
-			for _, p := range resourceStepsSinceBarrier {
+		if lastFence != nil {
+			addEdge(lastFence, n)
+		}
+
+		switch orderingOf(n.step) {
+		case orderWork:
+			workSinceFence = append(workSinceFence, n)
+
+		case orderJoin:
+			for _, p := range workSinceFence {
 				addEdge(p, n)
 			}
-			resourceStepsSinceBarrier = resourceStepsSinceBarrier[:0]
-			lastBarrier = n
+			joinsSinceFence = append(joinsSinceFence, n)
+
+		case orderFence:
+			for _, p := range workSinceFence {
+				addEdge(p, n)
+			}
+			// Joins release what follows, but a fence is what follows
+			// everything, so it still waits for them.
+			for _, p := range joinsSinceFence {
+				addEdge(p, n)
+			}
+			workSinceFence = workSinceFence[:0]
+			joinsSinceFence = joinsSinceFence[:0]
+			lastFence = n
 		}
 	}
 

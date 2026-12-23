@@ -76,6 +76,18 @@ func (c *RunConfig) Validate(step spec.DeclaredStep) error {
 func (a *runStep) Desc() string { return a.desc }
 func (a *runStep) Kind() string { return "run" }
 
+// No join: an arbitrary command can touch arbitrary state in either
+// direction, so run stays a full fence unless the user says what it touches.
+func (a *runStep) Provides() []spec.Resource {
+	p, _ := sharedop.DeclaredResources(a.step.Config)
+	return p
+}
+
+func (a *runStep) Requires() []spec.Resource {
+	_, r := sharedop.DeclaredResources(a.step.Config)
+	return r
+}
+
 func (a *runStep) Ops() []spec.Op {
 	op := &runOp{
 		apply:  a.apply,

@@ -102,6 +102,21 @@ func (s Service) Plan(step spec.DeclaredStep) (spec.Step, error) {
 func (a *serviceStep) Desc() string { return a.desc }
 func (a *serviceStep) Kind() string { return "service" }
 
+// JoinsPredecessors marks service as a one-way fence: starting something
+// needs the packages and config files above it to be in place, but nothing
+// after it has to wait for the process to come up.
+func (a *serviceStep) JoinsPredecessors() {}
+
+func (a *serviceStep) Provides() []spec.Resource {
+	p, _ := sharedop.DeclaredResources(a.step.Config)
+	return p
+}
+
+func (a *serviceStep) Requires() []spec.Resource {
+	_, r := sharedop.DeclaredResources(a.step.Config)
+	return r
+}
+
 // gated appends the readiness op, depending on the ops that precede it, so a
 // step is not finished until what it started is serving. Returns ops unchanged
 // when no gate was declared.

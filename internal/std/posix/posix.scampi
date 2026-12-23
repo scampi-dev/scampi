@@ -186,9 +186,12 @@ pub decl service(
   ready:     std.Ready?
   desc:      string?
   on_change: list[std.Step] = []
-  // Cross-deploy ordering: this step provides / requires named
-  // resources visible to other deploy blocks. Matching is exact
-  // string. See engine/deploy_graph.go (#275).
+  // Ordering: this step provides / requires named resources, both
+  // against sibling steps in this deploy and against other deploy
+  // blocks. Matching is exact string. Declaring either also opts the
+  // step out of its conservative default, so a step that would
+  // otherwise wait for everything above it waits only for what it
+  // names (#563).
   provides:  list[string] = []
   requires:  list[string] = []
 ) std.Step
@@ -321,9 +324,12 @@ pub decl run(
   // pass secrets without leaking into logs.
   env:       map[string, string] = {}
   on_change: list[std.Step] = []
-  // Cross-deploy ordering: this step provides / requires named
-  // resources visible to other deploy blocks. Matching is exact
-  // string. See engine/deploy_graph.go (#275).
+  // Ordering: this step provides / requires named resources, both
+  // against sibling steps in this deploy and against other deploy
+  // blocks. Matching is exact string. Declaring either also opts the
+  // step out of its conservative default, so a step that would
+  // otherwise wait for everything above it waits only for what it
+  // names (#563).
   provides:  list[string] = []
   requires:  list[string] = []
 ) std.Step

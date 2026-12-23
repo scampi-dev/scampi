@@ -89,7 +89,7 @@ func (a *templateStep) Desc() string { return a.desc }
 func (a *templateStep) Kind() string { return a.kind }
 
 func (a *templateStep) Requires() []spec.Resource {
-	var r []spec.Resource
+	_, r := sharedop.DeclaredResources(a.step.Config)
 	if a.owner != "" {
 		r = append(r, spec.UserResource(a.owner))
 	}
@@ -98,12 +98,14 @@ func (a *templateStep) Requires() []spec.Resource {
 	}
 	return r
 }
+
 func (a *templateStep) SourcePaths() []string {
 	return []string{a.src}
 }
 
 func (a *templateStep) Provides() []spec.Resource {
-	return []spec.Resource{spec.PathResource(a.dest)}
+	p, _ := sharedop.DeclaredResources(a.step.Config)
+	return append(p, spec.PathResource(a.dest))
 }
 
 func (a *templateStep) Ops() []spec.Op {

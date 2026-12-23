@@ -7,6 +7,7 @@ import (
 
 	"scampi.dev/scampi/internal/errs"
 	"scampi.dev/scampi/internal/spec"
+	"scampi.dev/scampi/internal/step/sharedop"
 )
 
 type (
@@ -52,6 +53,20 @@ func (Sysctl) Plan(step spec.DeclaredStep) (spec.Step, error) {
 
 func (a *sysctlStep) Desc() string { return a.desc }
 func (a *sysctlStep) Kind() string { return "sysctl" }
+
+// JoinsPredecessors marks sysctl as a one-way fence: a kernel knob is set
+// once the thing that needs it is in place, and nothing after it waits.
+func (a *sysctlStep) JoinsPredecessors() {}
+
+func (a *sysctlStep) Provides() []spec.Resource {
+	p, _ := sharedop.DeclaredResources(a.step.Config)
+	return p
+}
+
+func (a *sysctlStep) Requires() []spec.Resource {
+	_, r := sharedop.DeclaredResources(a.step.Config)
+	return r
+}
 
 func (a *sysctlStep) Ops() []spec.Op {
 	set := &setSysctlOp{

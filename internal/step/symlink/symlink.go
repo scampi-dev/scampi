@@ -62,10 +62,13 @@ func (s Symlink) Plan(step spec.DeclaredStep) (spec.Step, error) {
 func (a *symlinkStep) Desc() string { return a.desc }
 func (a *symlinkStep) Kind() string { return a.kind }
 func (a *symlinkStep) Requires() []spec.Resource {
-	return []spec.Resource{spec.PathResource(a.target)}
+	_, r := sharedop.DeclaredResources(a.step.Config)
+	return append(r, spec.PathResource(a.target))
 }
+
 func (a *symlinkStep) Provides() []spec.Resource {
-	return []spec.Resource{spec.PathResource(a.link)}
+	p, _ := sharedop.DeclaredResources(a.step.Config)
+	return append(p, spec.PathResource(a.link))
 }
 func (a *symlinkStep) Ops() []spec.Op {
 	op := &ensureSymlinkOp{

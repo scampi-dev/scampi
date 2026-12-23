@@ -79,7 +79,7 @@ func (a *dirStep) Kind() string { return a.kind }
 
 func (a *dirStep) Requires() []spec.Resource {
 	cfg := a.step.Config.(*DirConfig)
-	var r []spec.Resource
+	_, r := sharedop.DeclaredResources(cfg)
 	if cfg.Owner != "" {
 		r = append(r, spec.UserResource(cfg.Owner))
 	}
@@ -88,7 +88,11 @@ func (a *dirStep) Requires() []spec.Resource {
 	}
 	return r
 }
-func (a *dirStep) Provides() []spec.Resource { return []spec.Resource{spec.PathResource(a.path)} }
+
+func (a *dirStep) Provides() []spec.Resource {
+	p, _ := sharedop.DeclaredResources(a.step.Config)
+	return append(p, spec.PathResource(a.path))
+}
 
 func (a *dirStep) Ops() []spec.Op {
 	cfg := a.step.Config.(*DirConfig)

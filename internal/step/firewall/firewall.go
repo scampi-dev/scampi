@@ -7,6 +7,7 @@ import (
 
 	"scampi.dev/scampi/internal/errs"
 	"scampi.dev/scampi/internal/spec"
+	"scampi.dev/scampi/internal/step/sharedop"
 	"scampi.dev/scampi/internal/target"
 )
 
@@ -142,6 +143,21 @@ func (Firewall) Plan(step spec.DeclaredStep) (spec.Step, error) {
 
 func (a *firewallStep) Desc() string { return a.desc }
 func (a *firewallStep) Kind() string { return "firewall" }
+
+// JoinsPredecessors marks firewall as a one-way fence: opening a port is
+// something you do once the thing behind it exists, and nothing after it
+// needs to wait for the rule.
+func (a *firewallStep) JoinsPredecessors() {}
+
+func (a *firewallStep) Provides() []spec.Resource {
+	p, _ := sharedop.DeclaredResources(a.step.Config)
+	return p
+}
+
+func (a *firewallStep) Requires() []spec.Resource {
+	_, r := sharedop.DeclaredResources(a.step.Config)
+	return r
+}
 
 func (a *firewallStep) Ops() []spec.Op {
 	op := &ensureRuleOp{

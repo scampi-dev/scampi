@@ -322,20 +322,20 @@ func Test_InitStepPending_CountsDeps(t *testing.T) {
 	}
 }
 
-// Opaque-step barrier guarantee
+// Opaque-step ordering guarantee
 // -----------------------------------------------------------------------------
 //
-// posix.run, posix.pkg, and posix.service emit steps whose side
-// effects scampi cannot statically reason about: a `run` is arbitrary
-// shell, a `pkg` install can drop files anywhere on disk, a `service`
-// start may rewrite `/etc` via post-start units. Every one of these
-// has to fence - concurrent execution against any sibling step is
-// unsafe.
+// posix.run, posix.pkg, and posix.service emit steps whose side effects
+// scampi cannot statically reason about, but not to the same degree. A `run`
+// is arbitrary shell and a `pkg` install can drop files anywhere and takes
+// the package manager's global lock, so both fence in both directions. A
+// `service` only needs what is above it to exist, so it joins: it waits for
+// preceding work and releases what follows, which lets two services start
+// concurrently (#563).
 //
-// The mechanism today: such steps don't implement spec.Provider
-// (or implement it trivially) and `hasResources` reports false, which
-// makes `buildStepGraph` chain them as barriers. These tests pin
-// that contract: regressing the barrier is silent in the engine -
+// The mechanism: `orderingOf` reports orderFence for a step with neither
+// resources nor spec.StepJoin, orderJoin for one that implements it. These
+// tests pin that contract, because regressing it is silent in the engine -
 // nothing crashes, you just race.
 
 // asStep plans a step instance (StepID is irrelevant for graph
@@ -355,10 +355,26 @@ func Test_RunStep_IsBarrier(t *testing.T) {
 		Apply: "echo hi",
 		Check: "true",
 	})
-	if hasResources(act) {
+	if got := orderingOf(act); got != orderFence {
 		// posix.run is arbitrary shell - concurrent execution alongside
 		// any other step is unsafe.
-		t.Fatal("posix.run step must be a barrier")
+		t.Fatalf("posix.run step must fence, got ordering %d", got)
+	}
+}
+
+func Test_RunStep_OrdersOnDeclaredResources(t *testing.T) {
+	// The escape hatch: a user who knows what the command touches says so,
+	// and the step is ordered by that instead of fencing the whole deploy.
+	act := asStep(t, run.Run{}, &run.RunConfig{
+		Apply:    "samba-tool domain provision",
+		Check:    "test -f /var/lib/samba/private/sam.ldb",
+		Provides: []string{"realm:skrynet.lan"},
+	})
+	if got := orderingOf(act); got != orderWork {
+		t.Fatalf("declared provides must order the step, got ordering %d", got)
+	}
+	if p := act.(spec.StepProvides).Provides(); !slices.Equal(p, labels("realm:skrynet.lan")) {
+		t.Errorf("Provides() = %v, want the declared label", p)
 	}
 }
 
@@ -368,22 +384,33 @@ func Test_PkgStep_IsBarrier(t *testing.T) {
 		Source:   spec.PkgSourceRef{Kind: spec.PkgSourceNative},
 		State:    "present",
 	})
-	if hasResources(act) {
-		// pkg installs can drop files anywhere and run arbitrary
-		// post-install hooks.
-		t.Fatal("posix.pkg step must be a barrier")
+	if got := orderingOf(act); got != orderFence {
+		// pkg installs can drop files anywhere, run arbitrary post-install
+		// hooks, and hold the package manager's global lock.
+		t.Fatalf("posix.pkg step must fence, got ordering %d", got)
 	}
 }
 
-func Test_ServiceStep_IsBarrier(t *testing.T) {
+func Test_ServiceStep_WaitsForPrecedingWork(t *testing.T) {
 	act := asStep(t, service.Service{}, &service.ServiceConfig{
 		Name:    "samba-ad-dc",
 		State:   "running",
 		Enabled: true,
 	})
-	if hasResources(act) {
-		// service start hooks can rewrite /etc, spawn child units, etc.
-		t.Fatal("posix.service step must be a barrier")
+	if got := orderingOf(act); got != orderJoin {
+		t.Fatalf("posix.service step must join, got ordering %d", got)
+	}
+}
+
+func Test_ServiceStep_OrdersOnDeclaredResources(t *testing.T) {
+	act := asStep(t, service.Service{}, &service.ServiceConfig{
+		Name:     "samba-ad-dc",
+		State:    "running",
+		Enabled:  true,
+		Provides: []string{"realm:skrynet.lan"},
+	})
+	if got := orderingOf(act); got != orderWork {
+		t.Fatalf("a service that declares what it provides must be ordered by it, got ordering %d", got)
 	}
 }
 
@@ -415,11 +442,68 @@ func Test_BuildStepGraph_SerializesPkgServiceRun(t *testing.T) {
 	}
 	nodes := buildStepGraph(steps)
 
-	// Every node except the first depends on the previous one; the
-	// chain is linear because every step is a barrier.
-	for i := 1; i < len(nodes); i++ {
-		requiresExactly(t, nodes[i], nodes[i].step.Kind(), nodes[i-1])
+	// pkg and run fence, service joins, so the order is still strict: the
+	// services cannot start early (each waits for the fence above it) and
+	// the runs cannot start before the service that precedes them, because
+	// a fence waits for joins too.
+	requiresExactly(t, nodes[1], "service smbd", nodes[0])
+	requiresExactly(t, nodes[2], "run provision", nodes[0], nodes[1])
+	requiresExactly(t, nodes[3], "run install", nodes[2])
+	requiresExactly(t, nodes[4], "service samba-ad-dc", nodes[3])
+}
+
+func Test_BuildStepGraph_ParallelizesSiblingJoins(t *testing.T) {
+	// The case #563 opens with: two services with nothing between them.
+	// Both wait for the package above, neither waits for the other.
+	steps := []spec.Step{
+		asStep(t, pkg.Pkg{}, &pkg.PkgConfig{
+			Packages: []string{"nginx", "redis"},
+			Source:   spec.PkgSourceRef{Kind: spec.PkgSourceNative},
+			State:    "present",
+		}),
+		asStep(t, service.Service{}, &service.ServiceConfig{
+			Name: "nginx", State: "running", Enabled: true,
+		}),
+		asStep(t, service.Service{}, &service.ServiceConfig{
+			Name: "redis", State: "running", Enabled: true,
+		}),
 	}
+	nodes := buildStepGraph(steps)
+
+	requiresExactly(t, nodes[1], "service nginx", nodes[0])
+	requiresExactly(t, nodes[2], "service redis", nodes[0])
+}
+
+func Test_BuildStepGraph_ReleasesWorkAfterJoin(t *testing.T) {
+	// A join is one-way: the copy below the service does not wait for it.
+	steps := []spec.Step{
+		asStep(t, service.Service{}, &service.ServiceConfig{
+			Name: "nginx", State: "running", Enabled: true,
+		}),
+		asStep(t, copy.Copy{}, &copy.CopyConfig{
+			Dest: "/etc/motd", Perm: "0644",
+		}),
+	}
+	nodes := buildStepGraph(steps)
+
+	requiresExactly(t, nodes[0], "service nginx")
+	requiresExactly(t, nodes[1], "copy /etc/motd")
+}
+
+func Test_BuildStepGraph_OrdersJoinAfterPrecedingWork(t *testing.T) {
+	// The pkg-then-service case without a fence in between: the config file
+	// is work, the service joins it, so the service still waits.
+	steps := []spec.Step{
+		asStep(t, copy.Copy{}, &copy.CopyConfig{
+			Dest: "/etc/nginx/nginx.conf", Perm: "0644",
+		}),
+		asStep(t, service.Service{}, &service.ServiceConfig{
+			Name: "nginx", State: "running", Enabled: true,
+		}),
+	}
+	nodes := buildStepGraph(steps)
+
+	requiresExactly(t, nodes[1], "service nginx", nodes[0])
 }
 
 func Test_BuildStepGraph_FencesBarrierBetweenPathers(t *testing.T) {

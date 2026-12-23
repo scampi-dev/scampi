@@ -109,7 +109,7 @@ func (u Unarchive) Plan(step spec.DeclaredStep) (spec.Step, error) {
 func (a *unarchiveStep) Desc() string { return a.desc }
 func (a *unarchiveStep) Kind() string { return a.kind }
 func (a *unarchiveStep) Requires() []spec.Resource {
-	var r []spec.Resource
+	_, r := sharedop.DeclaredResources(a.step.Config)
 	if a.owner != "" {
 		r = append(r, spec.UserResource(a.owner))
 	}
@@ -118,9 +118,12 @@ func (a *unarchiveStep) Requires() []spec.Resource {
 	}
 	return r
 }
+
 func (a *unarchiveStep) SourcePaths() []string { return []string{a.src} }
+
 func (a *unarchiveStep) Provides() []spec.Resource {
-	return []spec.Resource{spec.PathResource(a.dest)}
+	p, _ := sharedop.DeclaredResources(a.step.Config)
+	return append(p, spec.PathResource(a.dest))
 }
 
 func (a *unarchiveStep) Ops() []spec.Op {

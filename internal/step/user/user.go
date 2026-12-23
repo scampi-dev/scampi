@@ -6,6 +6,7 @@ package user
 import (
 	"scampi.dev/scampi/internal/errs"
 	"scampi.dev/scampi/internal/spec"
+	"scampi.dev/scampi/internal/step/sharedop"
 )
 
 // State represents the desired user state.
@@ -99,7 +100,7 @@ func (u User) Plan(step spec.DeclaredStep) (spec.Step, error) {
 func (a *userStep) Desc() string { return a.desc }
 func (a *userStep) Kind() string { return "user" }
 func (a *userStep) Requires() []spec.Resource {
-	var r []spec.Resource
+	_, r := sharedop.DeclaredResources(a.step.Config)
 	for _, g := range a.groups {
 		r = append(r, spec.GroupResource(g))
 	}
@@ -107,10 +108,11 @@ func (a *userStep) Requires() []spec.Resource {
 }
 
 func (a *userStep) Provides() []spec.Resource {
+	p, _ := sharedop.DeclaredResources(a.step.Config)
 	if a.state == StatePresent {
-		return []spec.Resource{spec.UserResource(a.name)}
+		p = append(p, spec.UserResource(a.name))
 	}
-	return nil
+	return p
 }
 
 func (a *userStep) Ops() []spec.Op {

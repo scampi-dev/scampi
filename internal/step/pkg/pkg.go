@@ -102,6 +102,11 @@ func (p Pkg) Plan(step spec.DeclaredStep) (spec.Step, error) {
 func (a *pkgStep) Desc() string { return a.desc }
 func (a *pkgStep) Kind() string { return "pkg" }
 
+// pkg stays a full fence, and deliberately does not expose its declared
+// resources here: the package manager takes a global lock, so two pkg steps
+// must never run concurrently, and the fence is the only thing that
+// currently says so.
+
 func (a *pkgStep) Ops() []spec.Op {
 	pkgsSource := a.step.Fields["packages"].Value
 

@@ -6,6 +6,7 @@ package mount
 import (
 	"scampi.dev/scampi/internal/errs"
 	"scampi.dev/scampi/internal/spec"
+	"scampi.dev/scampi/internal/step/sharedop"
 )
 
 // FsType represents a supported filesystem type.
@@ -204,6 +205,19 @@ func (Mount) Plan(step spec.DeclaredStep) (spec.Step, error) {
 
 func (a *mountStep) Desc() string { return a.desc }
 func (a *mountStep) Kind() string { return "mount" }
+
+// Provides the mountpoint, so a copy into it orders after the mount rather
+// than writing to the directory the mount is about to shadow.
+func (a *mountStep) Provides() []spec.Resource {
+	p, _ := sharedop.DeclaredResources(a.step.Config)
+	return append(p, spec.PathResource(a.dest))
+}
+
+func (a *mountStep) Requires() []spec.Resource {
+	_, r := sharedop.DeclaredResources(a.step.Config)
+	return r
+}
+
 func (a *mountStep) Ops() []spec.Op {
 	op := &ensureMountOp{
 		src:   a.src,

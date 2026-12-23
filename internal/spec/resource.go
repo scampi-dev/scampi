@@ -29,16 +29,17 @@ func LabelResource(name string) Resource {
 // Resource graph declarations
 // -----------------------------------------------------------------------------
 //
-// Five interfaces across (implementer, phase, direction). They look alike but
+// Six interfaces across (implementer, phase, direction). They look alike but
 // do not overlap - the name says which cell:
 //
 //	StepProvides         planned Step   post-plan  Provides()
 //	StepRequires         planned Step   post-plan  Requires()
+//	StepJoin             planned Step   post-plan  JoinsPredecessors()
 //	StepKindResources    StepKind       pre-plan   ProvidesFor(cfg)
 //	TargetKindResources  TargetKind     pre-plan   RequiresFor(cfg)
 //	ConfigResources      Config struct  pre-plan   Resources() -> user strings
 //
-// All five are declarations: they report facts, they never do work. Each is
+// All six are declarations: they report facts, they never do work. Each is
 // optional, and not implementing one is itself the declaration - so an
 // implementation never returns nil just to satisfy the shape.
 
@@ -55,6 +56,20 @@ type StepProvides interface {
 // only if the step actually requires something.
 type StepRequires interface {
 	Requires() []Resource
+}
+
+// StepJoin is implemented by steps that turn something on once its inputs
+// exist: they wait for every work step declared before them, but do not
+// hold back what follows. A one-way fence, so two services with nothing
+// between them still run concurrently while both wait for the packages and
+// files above them (#563).
+//
+// The engine consults this only when the step declares no resources of its
+// own. Declaring provides/requires is the way out: precise ordering beats
+// the conservative default, and a user who knows the real dependency says
+// so.
+type StepJoin interface {
+	JoinsPredecessors()
 }
 
 // TargetKindResources is implemented by TargetKinds that require resources
