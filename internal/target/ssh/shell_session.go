@@ -31,7 +31,7 @@ import (
 //
 // Framing - the shell wrapper for each command is:
 //
-//   { <user-cmd>; } 2><tmp>
+//   /bin/sh -c '<user-cmd>' 2><tmp>
 //   __SC_RC=$?
 //   __SC_EB=$(wc -c <<tmp> 2>/dev/null | tr -d ' ')
 //   printf '%s:%d:%d\n' '<sentinel>' "$__SC_RC" "${__SC_EB:-0}"
@@ -56,7 +56,6 @@ type shellSession struct {
 	sess   *ssh.Session
 	stdin  io.WriteCloser
 	stdout *bufio.Reader
-	stderr io.Reader  // captured for the rare case we need it on init
 	doneC  chan error // shell exit
 	nonce  string     // 128-bit per-session, hex
 	seq    uint64     // increments per command, for unique sentinel + tmp
@@ -99,6 +98,9 @@ func openShellSession(client *ssh.Client) (*shellSession, error) {
 
 	doneC := make(chan error, 1)
 	go func() { doneC <- sess.Wait() }()
+	// User stderr goes to the tmp file; drain the shell's own so an
+	// unread pipe can never stall the channel.
+	go func() { _, _ = io.Copy(io.Discard, stderr) }()
 
 	var nonceBytes [16]byte
 	if _, err := rand.Read(nonceBytes[:]); err != nil {
@@ -110,7 +112,6 @@ func openShellSession(client *ssh.Client) (*shellSession, error) {
 		sess:   sess,
 		stdin:  stdin,
 		stdout: bufio.NewReader(stdout),
-		stderr: stderr,
 		doneC:  doneC,
 		nonce:  hex.EncodeToString(nonceBytes[:]),
 		tmpDir: "/tmp",
@@ -150,17 +151,13 @@ func (s *shellSession) run(ctx context.Context, cmd string) (target.CommandResul
 	tmp := fmt.Sprintf("%s/.sc-%s-%d", s.tmpDir, s.nonce, seq)
 	sentinel := fmt.Sprintf("__SC_END_%s_%d__", s.nonce, seq)
 
-	// Wrapper around the user command. Newlines surrounding the
-	// brace group make this safe for both single-line and multi-
-	// line user commands: a trailing newline inside cmd would
-	// otherwise produce `<NL>; }` which bash rejects as a syntax
-	// error near `;`. With explicit newlines around `{` / `}` the
-	// shape parses regardless of cmd's trailing whitespace.
+	// The user command runs quoted in its own `sh -c`, so nothing in it,
+	// such as an unterminated quote, can corrupt the framing.
 	wrapper := fmt.Sprintf(
-		"{\n%s\n} 2>%s; __SC_RC=$?; __SC_EB=$(wc -c <%s 2>/dev/null | tr -d ' '); "+
+		"/bin/sh -c %s 2>%s; __SC_RC=$?; __SC_EB=$(wc -c <%s 2>/dev/null | tr -d ' '); "+
 			"printf '%%s:%%d:%%d\\n' '%s' \"$__SC_RC\" \"${__SC_EB:-0}\"; "+
 			"cat %s 2>/dev/null; rm -f %s\n",
-		cmd, tmp, tmp, sentinel, tmp, tmp,
+		target.ShellQuote(cmd), tmp, tmp, sentinel, tmp, tmp,
 	)
 
 	// Watch ctx in a goroutine - on cancel, kill the session so the
