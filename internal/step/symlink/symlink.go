@@ -220,13 +220,20 @@ func (op *ensureSymlinkOp) Execute(
 	if err == nil {
 		// Existing entry. If it's already the symlink we want, done.
 		// Otherwise remove and recreate (regular file, wrong-target
-		// symlink, empty directory). Remove() refuses to recursively
-		// delete a non-empty directory - the filesystem error
-		// surfaces with the dir intact.
+		// symlink, empty directory). A non-empty directory is an error
+		// and stays intact.
 		if info.Mode()&fs.ModeSymlink != 0 {
 			current, _ := t.Readlink(ctx, op.link)
 			if current == relTarget {
 				return spec.Result{Changed: false}, nil
+			}
+		}
+		var readErr error
+		if info.IsDir() {
+			var entries []fs.DirEntry
+			entries, readErr = t.ReadDir(ctx, op.link)
+			if len(entries) > 0 {
+				return spec.Result{}, LinkDirNotEmptyError{Path: op.link, Span: op.DestSpan}
 			}
 		}
 		if err := t.Remove(ctx, op.link); err != nil {
@@ -236,6 +243,9 @@ func (op *ensureSymlinkOp) Execute(
 					Span:      op.DestSpan,
 					Err:       err,
 				}
+			}
+			if readErr != nil {
+				return spec.Result{}, LinkReadError{Path: op.link, Err: readErr, Span: op.DestSpan}
 			}
 			return spec.Result{}, sharedop.DiagnoseTargetError(err)
 		}

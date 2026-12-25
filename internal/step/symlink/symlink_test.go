@@ -3,7 +3,11 @@
 package symlink
 
 import (
+	"context"
+	"errors"
+	"io/fs"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"scampi.dev/scampi/internal/spec"
@@ -48,6 +52,29 @@ func Test_EnsureSymlink_DriftReportsDirectory(t *testing.T) {
 	}
 	if len(drift) != 1 || drift[0].Current != "directory" {
 		t.Errorf("drift = %+v, want current=directory", drift)
+	}
+}
+
+// unreadableDirTarget has a non-empty directory that cannot be listed.
+type unreadableDirTarget struct {
+	*target.MemTarget
+}
+
+func (unreadableDirTarget) ReadDir(context.Context, string) ([]fs.DirEntry, error) {
+	return nil, target.ErrPermission
+}
+
+func (unreadableDirTarget) Remove(context.Context, string) error {
+	return syscall.ENOTEMPTY
+}
+
+func Test_EnsureSymlink_ReportsUnreadableDirectory(t *testing.T) {
+	tgt := unreadableDirTarget{target.NewMemTarget()}
+	tgt.Files["/tmp/app/child"] = []byte{}
+
+	_, err := newOp("/opt/app", "/tmp/app").Execute(t.Context(), nil, tgt)
+	if _, ok := errors.AsType[LinkReadError](err); !ok {
+		t.Errorf("Execute error = %v (%T), want LinkReadError", err, err)
 	}
 }
 

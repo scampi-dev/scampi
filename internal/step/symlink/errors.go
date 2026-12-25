@@ -37,6 +37,28 @@ func (e LinkDirMissingError) DeferredResource() spec.Resource {
 	return spec.PathResource(e.Path)
 }
 
+type LinkDirNotEmptyError struct {
+	Path string
+	Span spec.Span
+}
+
+func (e LinkDirNotEmptyError) Error() string {
+	return fmt.Sprintf("%q is a directory that is not empty", e.Path)
+}
+
+func (e LinkDirNotEmptyError) Diagnostic() event.Event {
+	return event.Error{
+		Impact: event.ImpactAbort,
+		Template: event.Template{
+			ID:   CodeLinkDirNotEmpty,
+			Text: `"{{.Path}}" is a directory that is not empty`,
+			Hint: `move or remove "{{.Path}}", or choose a different link path`,
+			Data: e,
+			Span: &e.Span,
+		},
+	}
+}
+
 type LinkReadError struct {
 	Path string
 	Span spec.Span

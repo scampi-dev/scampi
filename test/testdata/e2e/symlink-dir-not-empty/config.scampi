@@ -1,0 +1,15 @@
+module main
+
+import "std"
+import "std/posix"
+import "std/local"
+
+let host = local.target { name = "local" }
+
+std.deploy(name = "test", targets = [host]) {
+  posix.symlink {
+    desc   = "link path is a non-empty directory"
+    target = "/opt/app"
+    link   = "/tmp/app"
+  }
+}

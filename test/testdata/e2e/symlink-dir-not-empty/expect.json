@@ -1,0 +1,13 @@
+{
+  "target": {
+    "dirs": {
+      "/tmp/app": true
+    },
+    "files": {
+      "/tmp/app/data.txt": "keep me"
+    }
+  },
+  "changed": 0,
+  "error": true,
+  "diagnostics": ["step.symlink.LinkDirNotEmpty"]
+}
