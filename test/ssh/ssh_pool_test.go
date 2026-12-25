@@ -4,6 +4,7 @@ package ssh
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -123,6 +124,67 @@ func Test_SSH_RunCommandHandlesMultiLine(t *testing.T) {
 				t.Errorf("exit %d, stderr=%q", res.ExitCode, res.Stderr)
 			}
 		})
+	}
+}
+
+// Test_ShellSession_RejectsUnterminatedQuote covers #494: a command with an
+// unterminated quote must return instead of wedging the pooled shell. The
+// timeout makes a regression fail instead of hang.
+func Test_ShellSession_RejectsUnterminatedQuote(t *testing.T) {
+	env, cleanup := harness.SetupSSHTestEnv(t)
+	defer cleanup()
+
+	tgt := harness.ConnectSSH(t, env)
+	defer tgt.Close()
+
+	cases := []struct {
+		name    string
+		cmd     string
+		wantRC  int
+		wantOut string
+	}{
+		{name: "double-quote", cmd: `echo "oops`, wantRC: 2},
+		{name: "single-quote", cmd: `echo 'oops`, wantRC: 2},
+		{name: "backtick", cmd: "echo `oops", wantRC: 2},
+		// sh ends an unterminated here-doc at EOF, so this one succeeds.
+		{name: "heredoc", cmd: "cat <<EOF\nhi", wantOut: "hi"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			res, err := tgt.RunCommand(ctx, tc.cmd)
+			if err != nil {
+				t.Fatalf("RunCommand: %v", err)
+			}
+			if res.ExitCode != tc.wantRC {
+				t.Errorf("exit %d, want %d (stderr=%q)", res.ExitCode, tc.wantRC, res.Stderr)
+			}
+			if got := strings.TrimSpace(res.Stdout); got != tc.wantOut {
+				t.Errorf("stdout %q, want %q", got, tc.wantOut)
+			}
+		})
+	}
+}
+
+// Test_ShellSession_PreservesMetacharacters checks that quoting the command
+// for `sh -c` does not change what it means.
+func Test_ShellSession_PreservesMetacharacters(t *testing.T) {
+	env, cleanup := harness.SetupSSHTestEnv(t)
+	defer cleanup()
+
+	tgt := harness.ConnectSSH(t, env)
+	defer tgt.Close()
+
+	cmd := `echo "it's" 'a "b"' '$X' ` + "`echo sub`" + ` $(echo 'c|d')` + "\necho line2"
+	res, err := tgt.RunCommand(t.Context(), cmd)
+	if err != nil {
+		t.Fatalf("RunCommand: %v", err)
+	}
+	want := "it's a \"b\" $X sub c|d\nline2\n"
+	if res.ExitCode != 0 || res.Stdout != want {
+		t.Errorf("exit %d, stdout %q, want %q", res.ExitCode, res.Stdout, want)
 	}
 }
 
