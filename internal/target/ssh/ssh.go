@@ -142,6 +142,40 @@ func (SSH) Create(ctx context.Context, ctl controller.Controller, tgt spec.Decla
 	sshTgt.Runner = sshTgt.RunCommand
 	sshTgt.Identity = identity.New()
 
+	detectTarget(ctx, sshTgt)
+
+	return sshTgt, nil
+}
+
+// detectTarget fills in platform, backends and escalation. One probe answers
+// everything (#558); if it cannot run, each fact is read on its own, which
+// costs the round trips but reaches the same answers.
+func detectTarget(ctx context.Context, sshTgt *SSHTarget) {
+	p, ok := probe(ctx, sshTgt)
+	if !ok {
+		detectSequentially(ctx, sshTgt)
+		return
+	}
+
+	sshTgt.OSInfo.Platform = target.ParseKernel(p.kernel)
+	if p.kernel == "Linux" && len(p.osRelease) > 0 {
+		sshTgt.OSInfo = target.ResolveLinuxPlatform(p.osRelease)
+	}
+	sshTgt.PkgBackend = pkgmgr.Detect(sshTgt.OSInfo.Platform)
+
+	detectCmd := p.codeRunner(ctx, sshTgt)
+	sshTgt.SvcBackend = svcmgr.Detect(detectCmd)
+	sshTgt.CtrBackend = ctrmgr.Detect(detectCmd)
+
+	sshTgt.IsRoot = p.uid == "0"
+	sshTgt.Escalate, sshTgt.EscalateReason = posix.DetectEscalation(
+		ctx,
+		p.commandRunner(sshTgt),
+		sshTgt.IsRoot,
+	)
+}
+
+func detectSequentially(ctx context.Context, sshTgt *SSHTarget) {
 	// OS detection for package manager and platform-specific dispatch.
 	if result, err := sshTgt.RunCommand(ctx, "uname -s"); err == nil {
 		kernel := strings.TrimSpace(result.Stdout)
@@ -173,8 +207,6 @@ func (SSH) Create(ctx context.Context, ctl controller.Controller, tgt spec.Decla
 		sshTgt.IsRoot = strings.TrimSpace(result.Stdout) == "0"
 	}
 	sshTgt.Escalate, sshTgt.EscalateReason = posix.DetectEscalation(ctx, sshTgt.RunCommand, sshTgt.IsRoot)
-
-	return sshTgt, nil
 }
 
 func buildSSHConfig(
