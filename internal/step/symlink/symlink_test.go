@@ -73,8 +73,12 @@ func Test_EnsureSymlink_ReportsUnreadableDirectory(t *testing.T) {
 	tgt.Files["/tmp/app/child"] = []byte{}
 
 	_, err := newOp("/opt/app", "/tmp/app").Execute(t.Context(), nil, tgt)
-	if _, ok := errors.AsType[LinkReadError](err); !ok {
-		t.Errorf("Execute error = %v (%T), want LinkReadError", err, err)
+	got, ok := errors.AsType[LinkDirRemoveError](err)
+	if !ok {
+		t.Fatalf("Execute error = %v (%T), want LinkDirRemoveError", err, err)
+	}
+	if !errors.Is(got.Err, syscall.ENOTEMPTY) || !errors.Is(got.ReadErr, target.ErrPermission) {
+		t.Errorf("Err = %v, ReadErr = %v, want the removal failure and the listing failure", got.Err, got.ReadErr)
 	}
 }
 

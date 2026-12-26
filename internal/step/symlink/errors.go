@@ -59,6 +59,38 @@ func (e LinkDirNotEmptyError) Diagnostic() event.Event {
 	}
 }
 
+// LinkDirRemoveError is returned when a directory at the link path could be
+// neither listed nor removed. Err is why the step failed, ReadErr is why it
+// could not check for a non-empty directory first.
+type LinkDirRemoveError struct {
+	Path    string
+	Span    spec.Span
+	Err     error
+	ReadErr error
+}
+
+func (e LinkDirRemoveError) Error() string {
+	return fmt.Sprintf("cannot remove directory %q: %v", e.Path, e.Err)
+}
+
+func (e LinkDirRemoveError) Unwrap() error {
+	return e.Err
+}
+
+func (e LinkDirRemoveError) Diagnostic() event.Event {
+	return event.Error{
+		Impact: event.ImpactAbort,
+		Template: event.Template{
+			ID:   CodeLinkDirRemove,
+			Text: `cannot remove directory "{{.Path}}": {{.Err}}`,
+			Hint: `move or remove "{{.Path}}", or choose a different link path`,
+			Help: `scampi could not list the directory to check whether it is empty: {{.ReadErr}}`,
+			Data: e,
+			Span: &e.Span,
+		},
+	}
+}
+
 type LinkReadError struct {
 	Path string
 	Span spec.Span

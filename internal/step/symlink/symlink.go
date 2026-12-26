@@ -245,7 +245,12 @@ func (op *ensureSymlinkOp) Execute(
 				}
 			}
 			if readErr != nil {
-				return spec.Result{}, LinkReadError{Path: op.link, Err: readErr, Span: op.DestSpan}
+				return spec.Result{}, LinkDirRemoveError{
+					Path:    op.link,
+					Err:     err,
+					ReadErr: readErr,
+					Span:    op.DestSpan,
+				}
 			}
 			return spec.Result{}, sharedop.DiagnoseTargetError(err)
 		}
