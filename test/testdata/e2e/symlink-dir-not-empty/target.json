@@ -1,0 +1,8 @@
+{
+  "dirs": {
+    "/tmp/app": true
+  },
+  "files": {
+    "/tmp/app/data.txt": "keep me"
+  }
+}
