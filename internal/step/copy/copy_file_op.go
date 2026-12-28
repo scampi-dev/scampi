@@ -174,6 +174,11 @@ func (op *copyFileOp) Execute(ctx context.Context, ctl controller.Controller, tg
 	if err == nil && bytes.Equal(srcData, destData) {
 		return spec.Result{Changed: false}, nil
 	}
+	if err != nil {
+		if err := fileop.RejectDirDest(ctx, fsTgt, op.dest, op.DestSpan); err != nil {
+			return spec.Result{}, err
+		}
+	}
 
 	if op.backup {
 		if err := fileop.Backup(ctx, fsTgt, op.dest); err != nil {

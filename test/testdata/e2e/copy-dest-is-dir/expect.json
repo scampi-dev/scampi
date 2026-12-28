@@ -1,0 +1,11 @@
+{
+  "target": {
+    "dirs": {
+      "/tmp/app": true
+    },
+    "files": {}
+  },
+  "changed": 0,
+  "error": true,
+  "diagnostics": ["step.DestIsDir"]
+}
