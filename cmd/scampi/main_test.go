@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-package main_test
+package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/urfave/cli/v3"
 )
 
 var binary string
@@ -271,4 +277,87 @@ func FuzzCLI(f *testing.F) {
 			}
 		}
 	})
+}
+
+// exitPanic is raised by the cli.OsExiter stub installed by runRoot:
+// urfave/cli exits the process directly on arg-validation failures
+// (ShowSubcommandHelpAndExit), so in-process tests intercept the exit
+// instead of dying.
+type exitPanic struct{ code int }
+
+var runRootActive atomic.Bool
+
+// runRoot drives the real command tree in-process and returns what a
+// shell user would see: combined stdout, stderr, exit code, and the
+// error (if any) Run returned. os.Stdout/os.Stderr and cli.OsExiter are
+// process-global; runRoot enforces serial use with an atomic guard so any
+// accidental t.Parallel() caller fails immediately instead of corrupting
+// captured output.
+func runRoot(t *testing.T, args ...string) (stdout, stderr string, code int, runErr error) {
+	t.Helper()
+
+	if !runRootActive.CompareAndSwap(false, true) {
+		t.Fatal("runRoot cannot be called concurrently; callers must not use t.Parallel()")
+	}
+	defer runRootActive.Store(false)
+
+	root := newRootCmd()
+	root.ExitErrHandler = func(context.Context, *cli.Command, error) {}
+
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root.Writer = outW
+	root.ErrWriter = errW
+
+	var outBuf, errBuf bytes.Buffer
+	done := make(chan struct{}, 2)
+	go func() { _, _ = io.Copy(&outBuf, outR); done <- struct{}{} }()
+	go func() { _, _ = io.Copy(&errBuf, errR); done <- struct{}{} }()
+
+	origOut, origErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = outW, errW
+
+	oldExiter := cli.OsExiter
+	cli.OsExiter = func(c int) { panic(exitPanic{code: c}) }
+
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if ep, ok := r.(exitPanic); ok {
+					code = ep.code
+					return
+				}
+				panic(r)
+			}
+		}()
+		runErr = root.Run(t.Context(), append([]string{"scampi"}, args...))
+	}()
+
+	cli.OsExiter = oldExiter
+	os.Stdout, os.Stderr = origOut, origErr
+	_ = outW.Close()
+	_ = errW.Close()
+	<-done
+	<-done
+	_ = outR.Close()
+	_ = errR.Close()
+
+	if runErr != nil && code == 0 {
+		if ec, ok := errors.AsType[cli.ExitCoder](runErr); ok {
+			code = ec.ExitCode()
+		} else {
+			code = 1
+		}
+		if code == 0 {
+			code = 1
+		}
+	}
+
+	return outBuf.String(), errBuf.String(), code, runErr
 }

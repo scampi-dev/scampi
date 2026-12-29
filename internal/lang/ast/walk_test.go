@@ -120,3 +120,61 @@ func Test_Walk_YieldsEveryNodeType(t *testing.T) {
 		t.Error("post callback never fired")
 	}
 }
+
+func Test_Walk_SkipsSubtreeWhenPreReturnsFalse(t *testing.T) {
+	file := &ast.File{Module: &ast.ModuleDecl{Name: &ast.Ident{Name: "main"}}}
+
+	var visited []string
+	var post []string
+	ast.Walk(file,
+		func(n ast.Node) bool {
+			visited = append(visited, reflect.TypeOf(n).Elem().Name())
+			// Prune at the root: children and post must not run.
+			return false
+		},
+		func(n ast.Node) { post = append(post, reflect.TypeOf(n).Elem().Name()) },
+	)
+
+	if len(visited) != 1 || visited[0] != "File" {
+		t.Errorf("visited = %v, want [File] only", visited)
+	}
+	if len(post) != 0 {
+		t.Errorf("post = %v, want none (pruned subtree skips post)", post)
+	}
+}
+
+func Test_Walk_IgnoresNilAndTypedNil(t *testing.T) {
+	calls := 0
+	count := func(ast.Node) bool { calls++; return true }
+
+	ast.Walk(nil, count, nil)
+
+	var nilBlock *ast.Block
+	ast.Walk(nilBlock, count, nil)
+
+	// A nil IfStmt.Else reached through the parent must not panic:
+	// walkChildren passes it to Walk, which tolerates the typed nil.
+	ifStmt := &ast.IfStmt{
+		Cond: &ast.BoolLit{Value: true},
+		Then: &ast.Block{},
+		Else: nil,
+	}
+	ast.Walk(ifStmt, count, nil)
+
+	if calls == 0 {
+		t.Error("Walk never called pre; test fixture is broken")
+	}
+}
+
+func Test_Walk_AllowsNilCallbacks(t *testing.T) {
+	// Consumers that only need traversal (pre==nil) or only cleanup
+	// (post) must not panic.
+	file := &ast.File{Module: &ast.ModuleDecl{Name: &ast.Ident{Name: "main"}}}
+	ast.Walk(file, nil, nil)
+
+	seen := 0
+	ast.Walk(file, nil, func(ast.Node) { seen++ })
+	if seen == 0 {
+		t.Error("post-only Walk visited nothing")
+	}
+}

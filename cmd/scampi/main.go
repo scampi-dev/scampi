@@ -61,7 +61,34 @@ func main() {
 		os.Exit(exitUserError)
 	}
 
-	scampi := &cli.Command{
+	ctx, cancel := context.WithCancel(context.Background())
+	sigCh := make(chan os.Signal, 1)
+	ossig.Notify(sigCh, osutil.MainContextSignals...)
+	go func() {
+		<-sigCh
+		cancel() // cancels the run context; the engine unwinds on ctx.Done
+		ossig.Stop(sigCh)
+	}()
+
+	if err := newRootCmd().Run(ctx, os.Args); err != nil {
+		// Flag-parsing errors (missing value, unknown flag) are reported
+		// to stderr by urfave/cli before returning. Exit cleanly so the
+		// user sees only the library's message, not a scary "unhandled
+		// error" trace.
+		stopProfiling()
+		if exitErr, ok := errors.AsType[cli.ExitCoder](err); ok {
+			os.Exit(exitErr.ExitCode())
+		}
+		os.Exit(exitUserError)
+	}
+	stopProfiling()
+}
+
+// newRootCmd builds the root command tree. Extracted from main so smoke
+// tests can drive every subcommand in-process (the binary-level tests in
+// main_test.go cannot contribute coverage).
+func newRootCmd() *cli.Command {
+	return &cli.Command{
 		Name: "scampi",
 		// Matches README.md and the site. "task execution" described an
 		// earlier, more imperative idea of what this is.
@@ -142,28 +169,6 @@ func main() {
 			return ctx, nil
 		},
 	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	sigCh := make(chan os.Signal, 1)
-	ossig.Notify(sigCh, osutil.MainContextSignals...)
-	go func() {
-		<-sigCh
-		cancel() // cancels the run context; the engine unwinds on ctx.Done
-		ossig.Stop(sigCh)
-	}()
-
-	if err := scampi.Run(ctx, os.Args); err != nil {
-		// Flag-parsing errors (missing value, unknown flag) are reported
-		// to stderr by urfave/cli before returning. Exit cleanly so the
-		// user sees only the library's message, not a scary "unhandled
-		// error" trace.
-		stopProfiling()
-		if exitErr, ok := errors.AsType[cli.ExitCoder](err); ok {
-			os.Exit(exitErr.ExitCode())
-		}
-		os.Exit(exitUserError)
-	}
-	stopProfiling()
 }
 
 // Argument validation
