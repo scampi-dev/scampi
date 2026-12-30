@@ -5,6 +5,7 @@ package sharedop
 import (
 	"errors"
 	"fmt"
+	"path"
 
 	"scampi.dev/scampi/internal/diagnostic/event"
 	"scampi.dev/scampi/internal/spec"
@@ -165,4 +166,27 @@ func DiagnoseTargetError(err error) error {
 		return StagingFailedError{StagingError: stagErr}
 	}
 	return err
+}
+
+// DestDirMissingHint is the shared diagnostic hint template used by copy and
+// template missing-destination-directory errors.
+const DestDirMissingHint = `{{if .DirStepExists}}a dir step creates "{{.Path}}" in this deploy, ` +
+	`but it has not run yet; add a requires dependency or order the dir step first` +
+	`{{else if .DirSteps}}no dir step creates "{{.Path}}"` + "\n" +
+	`dir steps in this deploy:{{range .DirSteps}}` + "\n" +
+	`  - dir(path="{{.}}"){{end}}` +
+	`{{else}}create the destination directory before running this step{{end}}`
+
+// FilterDirStepHints splits dirSteps into other dir paths (excluding target)
+// and whether a dir step in the deploy already creates target itself.
+func FilterDirStepHints(target string, dirSteps []string) (others []string, exists bool) {
+	cleanTarget := path.Clean(target)
+	for _, d := range dirSteps {
+		if path.Clean(d) == cleanTarget {
+			exists = true
+			continue
+		}
+		others = append(others, d)
+	}
+	return others, exists
 }

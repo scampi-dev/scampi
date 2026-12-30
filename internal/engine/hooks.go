@@ -3,6 +3,8 @@
 package engine
 
 import (
+	"slices"
+
 	"scampi.dev/scampi/internal/diagnostic"
 	"scampi.dev/scampi/internal/diagnostic/result"
 	"scampi.dev/scampi/internal/spec"
@@ -49,6 +51,14 @@ func (e *Engine) executeHooks(
 		}
 	}
 
+	// Dir steps from the main deploy steps, for missing-directory hints
+	// on hook steps (#30). A hook's own dir steps are appended per hook.
+	var mainSteps []spec.Step
+	for _, ar := range stepReport.Steps {
+		mainSteps = append(mainSteps, ar.Step)
+	}
+	mainDirSteps := dirStepPaths(mainSteps)
+
 	// Execute notified hooks. Process queue - new entries may be appended
 	// by hook chaining.
 	var hookReports []result.StepReport
@@ -68,6 +78,7 @@ func (e *Engine) executeHooks(
 
 		anyChanged := false
 		var hookErr error
+		dirSteps := append(slices.Clone(mainDirSteps), dirStepPaths(steps)...)
 
 		for _, act := range steps {
 			hookIdx := len(stepReport.Steps) + len(hookReports)
@@ -75,9 +86,9 @@ func (e *Engine) executeHooks(
 			var ar result.StepReport
 			var err error
 			if checkOnly {
-				ar, err = e.runCheckStep(ctx, hookIdx, act, providedPaths, hookID)
+				ar, err = e.runCheckStep(ctx, hookIdx, act, providedPaths, dirSteps, hookID)
 			} else {
-				ar, err = e.runStep(ctx, hookIdx, act, hookID)
+				ar, err = e.runStep(ctx, hookIdx, act, dirSteps, hookID)
 			}
 
 			hookReports = append(hookReports, ar)

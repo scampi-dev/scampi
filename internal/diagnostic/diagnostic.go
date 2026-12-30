@@ -43,6 +43,17 @@ type Deferrable interface {
 	DeferredResource() spec.Resource
 }
 
+// DirStepHint is implemented by errors that report a missing destination
+// directory (copy, template). Before emitting such an error, the engine
+// stamps the dir steps declared in the same deploy block onto it via
+// WithDirSteps, so Diagnostic() can list them in the hint instead of the
+// generic fallback. Errors that never pass through the engine (unit tests,
+// direct op calls) simply keep an empty list and render the fallback hint.
+type DirStepHint interface {
+	error
+	WithDirSteps(dirSteps []string) error
+}
+
 // Raisable is implemented by errors that map directly onto a
 // renderable event (event.Error, event.Warning, or event.Info).
 // Emitter.Raise routes Raisable errors through Emit; the engine

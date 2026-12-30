@@ -5,6 +5,7 @@ package rules
 import (
 	"errors"
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"strings"
@@ -221,7 +222,7 @@ func extractFromMethod(
 						cl = inner
 					}
 
-					fields := extractStringFields(t, typeName, cl, fieldNames)
+					fields := extractStringFields(t, pkg, typeName, cl, fieldNames)
 					dataType := extractDataType(pkg, cl)
 					assertStructData(t, typeName, dataType)
 					data := buildTestData(dataType)
@@ -291,7 +292,13 @@ func findCompositeLit(expr ast.Expr) *ast.CompositeLit {
 // extractStringFields extracts string literal values from a composite literal
 // for the given field names. Fails the test if a wanted field is present but
 // is not a string literal - all template text must be statically analyzable.
-func extractStringFields(t *testing.T, typeName string, cl *ast.CompositeLit, fieldNames []string) map[string]string {
+func extractStringFields(
+	t *testing.T,
+	pkg *packages.Package,
+	typeName string,
+	cl *ast.CompositeLit,
+	fieldNames []string,
+) map[string]string {
 	t.Helper()
 
 	result := make(map[string]string)
@@ -313,6 +320,11 @@ func extractStringFields(t *testing.T, typeName string, cl *ast.CompositeLit, fi
 			continue
 		}
 		s, ok := resolveStringExpr(kv.Value)
+		if !ok && pkg != nil && pkg.TypesInfo != nil {
+			if tv, has := pkg.TypesInfo.Types[kv.Value]; has && tv.Value != nil && tv.Value.Kind() == constant.String {
+				s, ok = constant.StringVal(tv.Value), true
+			}
+		}
 		if !ok {
 			t.Errorf("%s: field %s must be a string literal, got %T", typeName, ident.Name, kv.Value)
 			continue
